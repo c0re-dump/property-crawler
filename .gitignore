@@ -1,0 +1,8 @@
+# local config (may hold credentials)
+config.toml
+
+# build output
+/property-crawler
+
+# probe output
+imot_probe_*/
