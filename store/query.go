@@ -1,0 +1,365 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Listing is an ad as returned by the API.
+type Listing struct {
+	ID           string     `json:"id"`
+	UnitID       int64      `json:"unit_id"`
+	URL          string     `json:"url"`
+	Title        string     `json:"title"`
+	Location     string     `json:"location"`
+	PriceEUR     *int       `json:"price_eur"`
+	PriceText    string     `json:"price_text"`
+	AreaM2       *float64   `json:"area_m2"`
+	PricePerM2   *float64   `json:"price_per_m2"`
+	Floor        *int       `json:"floor"`
+	FloorsTotal  *int       `json:"floors_total"`
+	YearBuilt    *int       `json:"year_built"`
+	Construction *string    `json:"construction_status"`
+	Heating      *string    `json:"heating"`
+	Tier         string     `json:"tier"`
+	Trend        *string    `json:"trend"`
+	Agency       *string    `json:"agency"`
+	PhotoCount   *int       `json:"photo_count"`
+	Status       string     `json:"status"`
+	FirstSeenAt  time.Time  `json:"first_seen_at"`
+	LastSeenAt   time.Time  `json:"last_seen_at"`
+	RemovedAt    *time.Time `json:"removed_at"`
+	BuildType    *string    `json:"build_type"`
+	Gas          *bool      `json:"gas"`
+	Features     []string   `json:"features"`
+	Photos       []string   `json:"photos,omitempty"`
+	Description  *string    `json:"description,omitempty"`
+	PublishedAt  *time.Time `json:"published_at"`
+	EditedAt     *time.Time `json:"edited_at"`
+	Views        *int       `json:"views"`
+	Private      *bool      `json:"private_seller"`
+	EnrichedAt   *time.Time `json:"enriched_at"`
+}
+
+const listingCols = `id, unit_id, url, title, location, price_eur, price_text, area_m2::float8, price_per_m2::float8,
+	floor, floors_total, year_built, construction_status, heating, tier, trend, agency, photo_count,
+	status, first_seen_at, last_seen_at, removed_at, build_type, gas, features, published_at, edited_at,
+	views, private_seller, enriched_at`
+
+func scanListing(r pgx.Row, extra ...any) (Listing, error) {
+	var l Listing
+	dest := []any{&l.ID, &l.UnitID, &l.URL, &l.Title, &l.Location, &l.PriceEUR, &l.PriceText, &l.AreaM2, &l.PricePerM2,
+		&l.Floor, &l.FloorsTotal, &l.YearBuilt, &l.Construction, &l.Heating, &l.Tier, &l.Trend, &l.Agency, &l.PhotoCount,
+		&l.Status, &l.FirstSeenAt, &l.LastSeenAt, &l.RemovedAt, &l.BuildType, &l.Gas, &l.Features, &l.PublishedAt, &l.EditedAt,
+		&l.Views, &l.Private, &l.EnrichedAt}
+	err := r.Scan(append(dest, extra...)...)
+	return l, err
+}
+
+// ListingFilter is a search over stored ads. Nil/empty fields don't filter.
+type ListingFilter struct {
+	UnitIDs      []int64
+	Status       string // "active" (default), "removed", "all"
+	MinPrice     *int
+	MaxPrice     *int
+	MinPPM2      *float64
+	MaxPPM2      *float64
+	MinArea      *float64
+	MaxArea      *float64
+	MinFloor     *int
+	MaxFloor     *int
+	NotTopFloor  bool
+	MinYear      *int
+	MaxYear      *int
+	Construction string   // "built" / "under_construction"
+	Heating      string   // "tec" / "local"
+	BuildTypes   []string // any of, e.g. {"Тухла"}
+	Features     []string // all of, e.g. {"Асансьор", "С паркинг"}
+	Private      *bool
+	Tiers        []string
+	SeenSince    *time.Time // first seen at or after
+	Sort         string     // see SortOptions
+	Limit        int
+	Offset       int
+}
+
+// SortOptions maps the API's sort values to SQL. "-" means descending.
+var SortOptions = map[string]string{
+	"price":       "price_eur ASC NULLS LAST",
+	"-price":      "price_eur DESC NULLS LAST",
+	"ppm2":        "price_per_m2 ASC NULLS LAST",
+	"-ppm2":       "price_per_m2 DESC NULLS LAST",
+	"area":        "area_m2 ASC NULLS LAST",
+	"-area":       "area_m2 DESC NULLS LAST",
+	"floor":       "floor ASC NULLS LAST",
+	"-floor":      "floor DESC NULLS LAST",
+	"year":        "year_built ASC NULLS LAST",
+	"-year":       "year_built DESC NULLS LAST",
+	"first_seen":  "first_seen_at ASC",
+	"-first_seen": "first_seen_at DESC",
+	"published":   "published_at ASC NULLS LAST",
+	"-published":  "published_at DESC NULLS LAST",
+}
+
+// SearchListings returns one page of matching ads and the total number of matches.
+func (s *Store) SearchListings(ctx context.Context, f ListingFilter) ([]Listing, int, error) {
+	var where []string
+	var args []any
+	add := func(cond string, v any) {
+		args = append(args, v)
+		where = append(where, strings.ReplaceAll(cond, "?", fmt.Sprintf("$%d", len(args))))
+	}
+
+	switch f.Status {
+	case "", "active":
+		where = append(where, "status = 'active'")
+	case "removed":
+		where = append(where, "status = 'removed'")
+	case "all":
+	default:
+		return nil, 0, fmt.Errorf("unknown status %q", f.Status)
+	}
+	if len(f.UnitIDs) > 0 {
+		add("unit_id = ANY(?)", f.UnitIDs)
+	}
+	if f.MinPrice != nil {
+		add("price_eur >= ?", *f.MinPrice)
+	}
+	if f.MaxPrice != nil {
+		add("price_eur <= ?", *f.MaxPrice)
+	}
+	if f.MinPPM2 != nil {
+		add("price_per_m2 >= ?", *f.MinPPM2)
+	}
+	if f.MaxPPM2 != nil {
+		add("price_per_m2 <= ?", *f.MaxPPM2)
+	}
+	if f.MinArea != nil {
+		add("area_m2 >= ?", *f.MinArea)
+	}
+	if f.MaxArea != nil {
+		add("area_m2 <= ?", *f.MaxArea)
+	}
+	if f.MinFloor != nil {
+		add("floor >= ?", *f.MinFloor)
+	}
+	if f.MaxFloor != nil {
+		add("floor <= ?", *f.MaxFloor)
+	}
+	if f.NotTopFloor {
+		where = append(where, "floor < floors_total")
+	}
+	if f.MinYear != nil {
+		add("year_built >= ?", *f.MinYear)
+	}
+	if f.MaxYear != nil {
+		add("year_built <= ?", *f.MaxYear)
+	}
+	if f.Construction != "" {
+		add("construction_status = ?", f.Construction)
+	}
+	if f.Heating != "" {
+		add("heating = ?", f.Heating)
+	}
+	if len(f.BuildTypes) > 0 {
+		add("build_type = ANY(?)", f.BuildTypes)
+	}
+	if len(f.Features) > 0 {
+		add("features @> ?", f.Features)
+	}
+	if f.Private != nil {
+		add("private_seller = ?", *f.Private)
+	}
+	if len(f.Tiers) > 0 {
+		add("tier = ANY(?)", f.Tiers)
+	}
+	if f.SeenSince != nil {
+		add("first_seen_at >= ?", *f.SeenSince)
+	}
+
+	order, ok := SortOptions[f.Sort]
+	if f.Sort == "" {
+		order, ok = SortOptions["-first_seen"], true
+	}
+	if !ok {
+		return nil, 0, fmt.Errorf("unknown sort %q", f.Sort)
+	}
+	if f.Limit <= 0 || f.Limit > 500 {
+		f.Limit = 50
+	}
+	cond := "TRUE"
+	if len(where) > 0 {
+		cond = strings.Join(where, " AND ")
+	}
+
+	var total int
+	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM listings WHERE "+cond, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	args = append(args, f.Limit, f.Offset)
+	q := fmt.Sprintf("SELECT %s FROM listings WHERE %s ORDER BY %s, id LIMIT $%d OFFSET $%d",
+		listingCols, cond, order, len(args)-1, len(args))
+	rows, err := s.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Listing, error) { return scanListing(r) })
+	return list, total, err
+}
+
+type PricePoint struct {
+	At       time.Time `json:"at"`
+	PriceEUR *int      `json:"price_eur"`
+}
+
+type Event struct {
+	ID        int64     `json:"id"`
+	At        time.Time `json:"at"`
+	Kind      string    `json:"kind"`
+	ListingID string    `json:"listing_id"`
+	UnitID    *int64    `json:"unit_id"`
+	OldPrice  *int      `json:"old_price"`
+	NewPrice  *int      `json:"new_price"`
+	Title     string    `json:"title"`
+	Location  string    `json:"location"`
+	URL       string    `json:"url"`
+}
+
+// ListingDetail is one ad with its full description, photos, price history and events.
+type ListingDetail struct {
+	Listing
+	PriceHistory []PricePoint `json:"price_history"`
+	Events       []Event      `json:"events"`
+}
+
+// GetListing returns one ad, or nil if it doesn't exist.
+func (s *Store) GetListing(ctx context.Context, id string) (*ListingDetail, error) {
+	var photos []string
+	var desc *string
+	l, err := scanListing(s.pool.QueryRow(ctx,
+		"SELECT "+listingCols+", photos, description FROM listings WHERE id = $1", id), &photos, &desc)
+	if err == pgx.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	l.Photos, l.Description = photos, desc
+	d := ListingDetail{Listing: l}
+
+	rows, err := s.pool.Query(ctx,
+		`SELECT observed_at, price_eur FROM price_history WHERE listing_id = $1 ORDER BY observed_at`, id)
+	if err != nil {
+		return nil, err
+	}
+	if d.PriceHistory, err = pgx.CollectRows(rows, pgx.RowToStructByPos[PricePoint]); err != nil {
+		return nil, err
+	}
+	d.Events, err = s.Events(ctx, EventFilter{ListingID: id, Limit: 500})
+	return &d, err
+}
+
+type EventFilter struct {
+	UnitID    *int64
+	ListingID string
+	Kinds     []string
+	Since     *time.Time
+	Limit     int
+}
+
+// Events returns change events, newest first.
+func (s *Store) Events(ctx context.Context, f EventFilter) ([]Event, error) {
+	if f.Limit <= 0 || f.Limit > 1000 {
+		f.Limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT e.id, e.at, e.kind, e.listing_id, e.unit_id, e.old_price, e.new_price, l.title, l.location, l.url
+		FROM events e JOIN listings l ON l.id = e.listing_id
+		WHERE ($1::bigint IS NULL OR e.unit_id = $1)
+		  AND ($2 = '' OR e.listing_id = $2)
+		  AND (coalesce(cardinality($3::text[]), 0) = 0 OR e.kind = ANY($3))
+		  AND ($4::timestamptz IS NULL OR e.at >= $4)
+		ORDER BY e.at DESC, e.id DESC
+		LIMIT $5`, f.UnitID, f.ListingID, f.Kinds, f.Since, f.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Event])
+}
+
+// UnitOverview is a unit with counts and its latest sweeps, for the API.
+type UnitOverview struct {
+	ID            int64      `json:"id"`
+	Deal          string     `json:"deal"`
+	Region        string     `json:"region"`
+	Neighbourhood string     `json:"neighbourhood"`
+	Type          string     `json:"type"`
+	Active        bool       `json:"active"`
+	ActiveAds     int        `json:"active_ads"`
+	RemovedAds    int        `json:"removed_ads"`
+	NotEnriched   int        `json:"not_enriched"`
+	LastFull      *SweepInfo `json:"last_full_sweep"`
+	LastQuick     *SweepInfo `json:"last_quick_sweep"`
+}
+
+type SweepInfo struct {
+	ID         int64      `json:"id"`
+	Status     string     `json:"status"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+	Pages      int        `json:"pages"`
+	Expected   *int       `json:"expected"`
+	Seen       int        `json:"seen"`
+	New        int        `json:"new"`
+	Changes    int        `json:"price_changes"`
+	Removed    int        `json:"removed"`
+	Error      *string    `json:"error"`
+}
+
+func (s *Store) Units(ctx context.Context) ([]UnitOverview, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT u.id, u.deal, u.region, u.neighbourhood, u.prop_type, u.active,
+			count(l.id) FILTER (WHERE l.status = 'active'),
+			count(l.id) FILTER (WHERE l.status = 'removed'),
+			count(l.id) FILTER (WHERE l.status = 'active' AND l.enriched_at IS NULL)
+		FROM units u LEFT JOIN listings l ON l.unit_id = u.id
+		GROUP BY u.id ORDER BY u.id`)
+	if err != nil {
+		return nil, err
+	}
+	units, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (UnitOverview, error) {
+		var u UnitOverview
+		err := r.Scan(&u.ID, &u.Deal, &u.Region, &u.Neighbourhood, &u.Type, &u.Active,
+			&u.ActiveAds, &u.RemovedAds, &u.NotEnriched)
+		return u, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range units {
+		if units[i].LastFull, err = s.lastSweep(ctx, units[i].ID, Full); err != nil {
+			return nil, err
+		}
+		if units[i].LastQuick, err = s.lastSweep(ctx, units[i].ID, Quick); err != nil {
+			return nil, err
+		}
+	}
+	return units, nil
+}
+
+func (s *Store) lastSweep(ctx context.Context, unitID int64, kind SweepKind) (*SweepInfo, error) {
+	var si SweepInfo
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, status, started_at, finished_at, pages, expected, seen, new_count, price_changes, removed, error
+		FROM sweeps WHERE unit_id = $1 AND kind = $2 ORDER BY started_at DESC LIMIT 1`, unitID, kind).
+		Scan(&si.ID, &si.Status, &si.StartedAt, &si.FinishedAt, &si.Pages, &si.Expected, &si.Seen,
+			&si.New, &si.Changes, &si.Removed, &si.Error)
+	if err == pgx.ErrNoRows {
+		return nil, nil
+	}
+	return &si, err
+}

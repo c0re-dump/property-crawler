@@ -1,0 +1,170 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/c0re-dump/property-crawler/api"
+	"github.com/c0re-dump/property-crawler/store"
+)
+
+// TestEndToEnd runs the real program against a fake imot.bg built from the
+// parser fixtures: catalog check, a full sweep, enrichment, then the API.
+// It needs TEST_DATABASE_URL pointing at an empty, disposable database.
+func TestEndToEnd(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`); err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+
+	site := httptest.NewServer(fakeImot(t))
+	defer site.Close()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(cfgPath, []byte(fmt.Sprintf(`
+database_url = %q
+[imot]
+base_url = %q
+request_delay = "1ms"
+[[unit]]
+deal = "prodazhbi"
+region = "grad-sofiya"
+neighbourhood = "tsentar"
+type = "tristaen"
+`, dbURL, site.URL)), 0o600)
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, cmd := range [][]string{{"catalog"}, {"sweep", "-kind", "full"}, {"enrich", "-n", "50"}} {
+		if err := runCommand(ctx, cmd[0], cmd[1:], cfgPath, log); err != nil {
+			t.Fatalf("%v: %v", cmd, err)
+		}
+	}
+
+	st, err := store.Open(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := httptest.NewServer(api.New(st, log).Handler())
+	defer srv.Close()
+
+	var units []store.UnitOverview
+	getJSON(t, srv.URL+"/units", &units)
+	if len(units) != 1 || units[0].ActiveAds != 21 || units[0].NotEnriched != 0 || units[0].LastFull.Status != "complete" {
+		t.Errorf("units = %+v, last full = %+v", units, units[0].LastFull)
+	}
+
+	var res struct {
+		Total    int             `json:"total"`
+		Listings []store.Listing `json:"listings"`
+	}
+	getJSON(t, srv.URL+"/listings?features=Асансьор&build_type=Тухла&sort=-ppm2", &res)
+	if res.Total != 21 { // every ad got the same (fixture) ad page, which has an elevator
+		t.Errorf("filtered total = %d, want 21", res.Total)
+	}
+	getJSON(t, srv.URL+"/listings?max_price=300000&sort=price&limit=3", &res)
+	if len(res.Listings) == 0 || *res.Listings[0].PriceEUR > 300000 {
+		t.Errorf("price filter: %+v", res.Listings)
+	}
+	for i := 1; i < len(res.Listings); i++ {
+		if *res.Listings[i].PriceEUR < *res.Listings[i-1].PriceEUR {
+			t.Errorf("not sorted by price: %d before %d", *res.Listings[i-1].PriceEUR, *res.Listings[i].PriceEUR)
+		}
+	}
+
+	var one store.ListingDetail
+	getJSON(t, srv.URL+"/listings/1c179650094512642", &one)
+	if one.Agency == nil || *one.Agency != "ЯВЛЕНА" || len(one.Photos) == 0 || len(one.PriceHistory) != 1 || len(one.Events) != 1 {
+		t.Errorf("listing detail = %+v", one)
+	}
+
+	var events []store.Event
+	getJSON(t, srv.URL+"/events?kind=new", &events)
+	if len(events) != 21 {
+		t.Errorf("events = %d, want 21", len(events))
+	}
+
+	resp, _ := http.Get(srv.URL + "/listings?sort=nonsense")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad sort: status %d", resp.StatusCode)
+	}
+}
+
+// fakeImot serves the fixtures: page 1 of the search, an empty page 2, the
+// same ad page for every ad, and small category sitemaps.
+func fakeImot(t *testing.T) http.Handler {
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join("imot", "testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	// the fixture is page 1 of a 114-result search trimmed to 21 ads; make it claim 21
+	search := bytes.Replace(read("search_tsentar_tristaen.html"),
+		[]byte(`name="srcena2" type="hidden" value="114"`), []byte(`name="srcena2" type="hidden" value="21"`), 1)
+	ad := read("ad_private_elevator.html")
+	empty := []byte(`<html><body><input type="hidden" name="srcena2" value="21"></body></html>`)
+
+	var sitemap bytes.Buffer
+	zw := gzip.NewWriter(&sitemap)
+	zw.Write([]byte("<urlset><url><loc>https://www.imot.bg/obiavi/prodazhbi/grad-sofiya/tsentar/tristaen</loc></url>"))
+	for i := 0; i < 1000; i++ {
+		fmt.Fprintf(zw, "<url><loc>https://www.imot.bg/obiavi/prodazhbi/grad-x/hood-%d/tristaen</loc></url>", i)
+	}
+	zw.Write([]byte("</urlset>"))
+	zw.Close()
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch p := r.URL.Path; {
+		case strings.HasPrefix(p, "/sitemap/"):
+			w.Write(sitemap.Bytes())
+		case p == "/obiavi/prodazhbi/grad-sofiya/tsentar/tristaen":
+			w.Write(search)
+		case strings.HasPrefix(p, "/obiavi/prodazhbi/grad-sofiya/tsentar/tristaen/p-"):
+			w.Write(empty)
+		case strings.HasPrefix(p, "/obiava-"):
+			w.Write(ad)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+func getJSON(t *testing.T, url string, v any) {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("GET %s: %d %s", url, resp.StatusCode, b)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+}

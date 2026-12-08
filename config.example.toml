@@ -1,0 +1,34 @@
+# Copy to config.toml and adjust.
+
+# PostgreSQL connection; $DATABASE_URL overrides it.
+database_url = "postgres://crawler:crawler@localhost:5432/crawler?sslmode=disable"
+
+# Address for the HTTP API.
+listen = ":8080"
+
+[imot]
+request_delay = "1.5s"   # pause between any two requests to imot.bg (crawler and enricher share it)
+proxy = ""               # optional, e.g. "http://100.64.0.2:8888" for the home tunnel
+# user_agent = "..."     # optional, defaults to a desktop Chrome UA
+
+[schedule]
+timezone = "Europe/Sofia"
+full_at = ["06:00"]      # full sweep of every unit at these local times
+quick_every = "45m"      # quick sweep (sort=5, last 3 days) of every unit this often
+retry_after = "30m"      # retry a failed full sweep after this long
+
+[enricher]
+enabled = true
+batch_size = 10          # ad pages fetched before checking whether a sweep is due
+max_attempts = 3         # stop retrying an ad page after this many failures
+
+# Units: imot.bg Latin slugs, as in the search URL
+# https://www.imot.bg/obiavi/<deal>/<region>/<neighbourhood>/<type>
+#   deal: prodazhbi (sale) | naemi (rent)
+#   type: ednostaen dvustaen tristaen chetiristaen mnogostaen mezonet kashta ...
+
+[[unit]]
+deal = "prodazhbi"
+region = "grad-sofiya"
+neighbourhood = "tsentar"
+type = "tristaen"
