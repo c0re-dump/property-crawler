@@ -47,6 +47,7 @@ type Card struct {
 	URL          string
 	Title        string // "Продава 3-СТАЕН"
 	Location     string // "град София, Център"
+	Street       string // "ул. Алабин"; "" if not given (most ads)
 	PriceEUR     *int   // nil = no euro price ("Цена при запитване")
 	PriceText    string // as shown: "715 000 €"
 	Trend        string // "", "UP", "DOWN"
@@ -190,6 +191,8 @@ func tierOf(s *goquery.Selection) Tier {
 var (
 	reArea         = regexp.MustCompile(`^(\d+(?:[.,]\d+)?)\s*кв\.м$`)
 	reFloor        = regexp.MustCompile(`^(\d+)-[а-я]+\s*ет\.(?:\s*от\s*(\d+))?$`)
+	reStreet       = regexp.MustCompile(`(?i)^(?:ул|бул|пл)\.|площад|^(?:улица|булевард) `)
+	reStreetPrefix = regexp.MustCompile(`(?i)^(ул|бул|пл)\.\s*`)
 	reGround       = regexp.MustCompile(`^Партер(?:\s*от\s*(\d+))?$`)
 	reConstruction = regexp.MustCompile(`^(Ще бъде въведен|Въведен) в експлоатация(?:\s+(\d{4})(?:\s*-\s*\d{4})?\s*г\.)?$`)
 )
@@ -235,8 +238,19 @@ func parseInfo(info string, c *Card) {
 			}
 			c.YearBuilt = atoiPtr(m[2])
 			return
+		case i == 1 && reStreet.MatchString(p): // only right after the area; later it's free text
+			c.Street = CleanStreet(p)
 		}
 	}
+}
+
+// CleanStreet makes the same street read the same: "Ул.Бачо Киро" → "ул. Бачо Киро".
+func CleanStreet(s string) string {
+	s = clean(s)
+	if m := reStreetPrefix.FindStringSubmatch(s); m != nil {
+		return strings.ToLower(m[1]) + ". " + s[len(m[0]):]
+	}
+	return s
 }
 
 // parseEuro turns "252 350 €" into 252350. Anything without a euro amount

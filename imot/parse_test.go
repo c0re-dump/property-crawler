@@ -106,6 +106,13 @@ func TestParseSearch(t *testing.T) {
 		t.Errorf("street card: %+v", dump(c))
 	}
 	// year range keeps the first year: "Въведен в експлоатация 1930 - 1939 г."
+	streets := map[string]int{}
+	for _, c := range byID {
+		streets[c.Street]++
+	}
+	if streets["бул. Княгиня Мария Луиза"] != 2 || streets["ул. Св. Иван Рилски"] != 1 || streets[""] == 0 || len(streets) != 9 {
+		t.Errorf("streets = %v", streets)
+	}
 	if c := byID["1c177661239905503"]; c.YearBuilt == nil || *c.YearBuilt != 1930 {
 		t.Errorf("year range card: %+v", dump(c))
 	}
@@ -240,5 +247,20 @@ func TestSellerTypeWithoutPhotos(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(t, name, d.Private, c.want)
+	}
+}
+
+func TestCardStreet(t *testing.T) {
+	for info, want := range map[string]string{
+		"101 кв.м, Ул. Бачо Киро, 2-ри ет. от 6, ТЕЦ":     "ул. Бачо Киро",
+		"90 кв.м, бул.Витоша, 2-ри ет. от 6":              "бул. Витоша",
+		"132 кв.м, Предгаров площад, 4-ти ет. от 7":       "Предгаров площад",
+		"75 кв.м, 3-ти ет. от 4, ул. Алабин е наблизо":    "", // free text, not the street field
+		"75 кв.м, Продава се апартамент до ул. Алабин":    "",
+		"204 кв.м, Въведен в експлоатация 2021 г., текст": "",
+	} {
+		var c Card
+		parseInfo(info, &c)
+		check(t, info, c.Street, want)
 	}
 }

@@ -80,7 +80,9 @@ whole search, so it can be bookmarked; it takes the same parameters as
 
 "Posted" is when the ad was first posted on imot.bg, read from its ID. An ad
 that is taken down and posted again gets a new ID, so it looks new. Build type,
-features and seller are only known once the ad's own page has been read.
+features, seller and description are only known once the ad's own page has been
+read. "Street" is imot.bg's own street field, which most ads leave empty; the text
+search also finds streets that are only mentioned in the description.
 
 ## API
 
@@ -96,7 +98,7 @@ GET /healthz
 `unit=1,2` · `status=active|removed|all` · `min_price` `max_price` · `min_ppm2` `max_ppm2` ·
 `min_area` `max_area` · `min_floor` `max_floor` · `not_top_floor=true` · `min_year` `max_year` ·
 `construction=built|under_construction` · `heating=tec|local` · `build_type=Тухла,Панел` (any) ·
-`features=Асансьор,С паркинг` (all) · `private=true|false` · `tier=TOP,VIP,regular` ·
+`features=Асансьор,С паркинг` (all) · `private=true|false` · `street=бул. Витоша` (any) · `q=Витоша` (all words, in street or description) · `tier=TOP,VIP,regular` ·
 `since=2026-12-01` (first seen) · `posted=7d` (posted in the last 7 days) · `sort=price|-price|ppm2|-ppm2|area|-area|floor|-floor|year|-year|first_seen|-first_seen|posted|-posted|published|-published` ·
 `limit` (≤500) · `offset`
 

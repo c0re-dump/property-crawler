@@ -49,11 +49,12 @@ func (s *Store) SaveDetails(ctx context.Context, id string, d *imot.AdDetails, a
 			construction_status = COALESCE(construction_status, $12),
 			year_built = COALESCE(year_built, $13),
 			heating = COALESCE(heating, CASE WHEN $14::boolean THEN 'tec' END),
+			street = COALESCE(street, $16),
 			enriched_at = $15, enrich_error = NULL
 		WHERE id = $1`,
 		id, nullIfEmpty(d.BuildType), d.Gas, d.Features, nullIfEmpty(d.Description), d.Photos,
 		d.PublishedAt, d.EditedAt, d.Views, d.Private, params,
-		nullIfEmpty(string(d.Construction)), d.YearBuilt, d.TEC != nil && *d.TEC, at)
+		nullIfEmpty(string(d.Construction)), d.YearBuilt, d.TEC != nil && *d.TEC, at, nullIfEmpty(d.Street))
 	return err
 }
 

@@ -16,6 +16,7 @@ type Listing struct {
 	URL          string     `json:"url"`
 	Title        string     `json:"title"`
 	Location     string     `json:"location"`
+	Street       *string    `json:"street"`
 	PriceEUR     *int       `json:"price_eur"`
 	PriceText    string     `json:"price_text"`
 	AreaM2       *float64   `json:"area_m2"`
@@ -43,11 +44,12 @@ type Listing struct {
 	Views        *int       `json:"views"`
 	Private      *bool      `json:"private_seller"`
 	EnrichedAt   *time.Time `json:"enriched_at"`
-	PostedAt     *time.Time `json:"posted_at"`      // from the ad ID
-	PrevPrice    *int       `json:"previous_price"` // price before the last change, if it ever changed
+	PostedAt     *time.Time `json:"posted_at"`       // from the ad ID
+	PrevPrice    *int       `json:"previous_price"`  // price before the last change, if it ever changed
+	Match        *Match     `json:"match,omitempty"` // where the description contains the searched text
 }
 
-const listingCols = `id, unit_id, url, title, location, price_eur, price_text, area_m2::float8, price_per_m2::float8,
+const listingCols = `id, unit_id, url, title, location, street, price_eur, price_text, area_m2::float8, price_per_m2::float8,
 	floor, floors_total, year_built, construction_status, heating, tier, trend, agency, photo_count,
 	status, first_seen_at, last_seen_at, removed_at, build_type, gas, features, published_at, edited_at,
 	views, private_seller, enriched_at, posted_at,
@@ -56,7 +58,7 @@ const listingCols = `id, unit_id, url, title, location, price_eur, price_text, a
 
 func scanListing(r pgx.Row, extra ...any) (Listing, error) {
 	var l Listing
-	dest := []any{&l.ID, &l.UnitID, &l.URL, &l.Title, &l.Location, &l.PriceEUR, &l.PriceText, &l.AreaM2, &l.PricePerM2,
+	dest := []any{&l.ID, &l.UnitID, &l.URL, &l.Title, &l.Location, &l.Street, &l.PriceEUR, &l.PriceText, &l.AreaM2, &l.PricePerM2,
 		&l.Floor, &l.FloorsTotal, &l.YearBuilt, &l.Construction, &l.Heating, &l.Tier, &l.Trend, &l.Agency, &l.PhotoCount,
 		&l.Status, &l.FirstSeenAt, &l.LastSeenAt, &l.RemovedAt, &l.BuildType, &l.Gas, &l.Features, &l.PublishedAt, &l.EditedAt,
 		&l.Views, &l.Private, &l.EnrichedAt, &l.PostedAt, &l.PrevPrice}
@@ -84,6 +86,8 @@ type ListingFilter struct {
 	BuildTypes   []string // any of, e.g. {"Тухла"}
 	Features     []string // all of, e.g. {"Асансьор", "С паркинг"}
 	Private      *bool
+	Streets      []string // any of, e.g. {"бул. Витоша"}
+	Text         string   // every word must appear in the street or description
 	Tiers        []string
 	SeenSince    *time.Time // first seen at or after
 	PostedSince  *time.Time // posted on imot.bg at or after
@@ -181,6 +185,12 @@ func (s *Store) SearchListings(ctx context.Context, f ListingFilter) ([]Listing,
 	if f.Private != nil {
 		add("private_seller = ?", *f.Private)
 	}
+	if len(f.Streets) > 0 {
+		add("street = ANY(?)", f.Streets)
+	}
+	for _, word := range strings.Fields(f.Text) {
+		add("concat_ws(' ', street, description) ILIKE ?", "%"+likeEscaper.Replace(word)+"%")
+	}
 	if len(f.Tiers) > 0 {
 		add("tier = ANY(?)", f.Tiers)
 	}
@@ -211,21 +221,34 @@ func (s *Store) SearchListings(ctx context.Context, f ListingFilter) ([]Listing,
 		return nil, 0, err
 	}
 	args = append(args, f.Limit, f.Offset)
-	q := fmt.Sprintf("SELECT %s FROM listings WHERE %s ORDER BY %s, id LIMIT $%d OFFSET $%d",
+	q := fmt.Sprintf("SELECT %s, description FROM listings WHERE %s ORDER BY %s, id LIMIT $%d OFFSET $%d",
 		listingCols, cond, order, len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, 0, err
 	}
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Listing, error) { return scanListing(r) })
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Listing, error) {
+		var desc *string
+		l, err := scanListing(r, &desc)
+		if desc != nil && f.Text != "" {
+			l.Match = findMatch(*desc, f.Text)
+		}
+		return l, err
+	})
 	return list, total, err
 }
 
 // FilterOptions is what a search form can offer, based on the active ads.
 type FilterOptions struct {
-	BuildTypes []string // most common first
-	Features   []string // most common first
-	NoDetails  int      // ads whose own page hasn't been read yet, so the two above are unknown
+	Streets    []StreetCount // by name
+	BuildTypes []string      // most common first
+	Features   []string      // most common first
+	NoDetails  int           // ads whose own page hasn't been read yet, so the two above are unknown
+}
+
+type StreetCount struct {
+	Street string
+	Ads    int
 }
 
 func (s *Store) FilterOptions(ctx context.Context) (FilterOptions, error) {
@@ -239,6 +262,15 @@ func (s *Store) FilterOptions(ctx context.Context) (FilterOptions, error) {
 			-- an ad waiting to be re-read after a price change still has its old details
 			(SELECT count(*) FROM listings WHERE status = 'active' AND enriched_at IS NULL AND details IS NULL)`).
 		Scan(&o.BuildTypes, &o.Features, &o.NoDetails)
+	if err != nil {
+		return o, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT street, count(*) FROM listings WHERE status = 'active' AND street IS NOT NULL GROUP BY 1 ORDER BY 1`)
+	if err != nil {
+		return o, err
+	}
+	o.Streets, err = pgx.CollectRows(rows, pgx.RowToStructByPos[StreetCount])
 	return o, err
 }
 

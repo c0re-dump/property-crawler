@@ -21,6 +21,7 @@ import (
 //	private=true|false  tier=TOP,VIP,regular  since=2026-12-01 (first seen by us)
 //	posted=7d (posted on imot.bg in the last 7 days)
 //	sort=price|-price|ppm2|-ppm2|area|-area|floor|-floor|year|-year|first_seen|-first_seen|posted|-posted|published|-published
+//	street=бул. Витоша,ул. Алабин (any of)  q=words that must all be in the street or description
 //	lists can also be repeated: build_type=Тухла&build_type=Панел
 //	limit (default 50, max 500), offset
 func ParseFilter(v url.Values) (store.ListingFilter, error) {
@@ -44,6 +45,8 @@ func ParseFilter(v url.Values) (store.ListingFilter, error) {
 		BuildTypes:   q.list("build_type"),
 		Features:     q.list("features"),
 		Private:      q.bool("private"),
+		Streets:      q.list("street"),
+		Text:         q.str("q"),
 		Tiers:        q.list("tier"),
 		SeenSince:    q.time("since"),
 		PostedSince:  q.daysAgo("posted"),

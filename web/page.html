@@ -13,8 +13,11 @@
   {{with .Q.Get "sort"}}<input type="hidden" name="sort" value="{{.}}">{{end}}
   <div class="head"><h2>Filters</h2><a href="/">Clear all</a></div>
 
+  <label>Street or description contains <input type="text" name="q" value="{{.Q.Get "q"}}" placeholder="e.g. Витоша"></label>
   {{if .Units}}<label>Search <select name="unit">{{template "options" .Units}}</select></label>{{end}}
   <label>Posted <select name="posted">{{template "options" .Posted}}</select></label>
+
+  <label>Street <select name="street">{{template "options" .Streets}}</select></label>
 
   <fieldset class="range"><legend>Price, €</legend>
     <input type="number" name="min_price" value="{{.Q.Get "min_price"}}" placeholder="from" aria-label="Price from">
@@ -51,12 +54,12 @@
   <p class="note">{{.Error}}. <a href="/">Clear all filters</a></p>
 {{else}}
   <h1>{{money .Total}} {{if eq .Total 1}}ad{{else}}ads{{end}}</h1>
-  {{if .HiddenUnknown}}<p class="note">{{money .HiddenUnknown}} ads haven't had their details read yet, so build type, features and seller can't match them.</p>{{end}}
+  {{if .HiddenUnknown}}<p class="note">{{money .HiddenUnknown}} ads haven't had their details read yet, so filters on description, build type, features and seller can miss them.</p>{{end}}
   {{if .Listings}}
   <div class="scroll"><table>
     <thead><tr>
       {{range .Columns}}<th class="{{.Class}}"{{if .AriaSort}} aria-sort="{{.AriaSort}}"{{end}}><a href="{{.URL}}">{{.Label}}{{with .Arrow}} <span aria-hidden="true">{{.}}</span>{{end}}</a></th>{{end}}
-      <th>Details</th><th>Seller</th>
+      <th>Details</th><th>Street</th>
     </tr></thead>
     <tbody>
     {{range .Listings}}<tr{{if eq .Status "removed"}} class="removed"{{end}}>
@@ -71,8 +74,9 @@
         {{- if is .Construction "under_construction"}}<span class="tag">Under construction</span>{{end}}
         {{- with .BuildType}}<span class="tag">{{.}}</span>{{end}}
         {{- if .Heating}}<span class="tag">{{if is .Heating "tec"}}ТЕЦ{{else}}Local heating{{end}}</span>{{end}}
-        {{- range .Features}}<span class="tag">{{.}}</span>{{end}}</td>
-      <td class="seller">{{if .Agency}}{{.Agency}}{{else}}Private{{end}}</td>
+        {{- range .Features}}<span class="tag">{{.}}</span>{{end}}
+        {{- with .Match}}<p class="match">{{.Before}}<mark>{{.Hit}}</mark>{{.After}}</p>{{end}}</td>
+      <td class="street">{{with .Street}}{{.}}{{end}}</td>
     </tr>{{end}}
     </tbody>
   </table></div>

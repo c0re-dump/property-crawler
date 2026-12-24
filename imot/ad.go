@@ -57,7 +57,7 @@ func parseAd(doc *goquery.Document) (*AdDetails, error) {
 	d := &AdDetails{Params: map[string]string{}}
 
 	loc := doc.Find("div.advHeader .location").First()
-	d.Street = clean(loc.Find("div").First().Text())
+	d.Street = CleanStreet(loc.Find("div").First().Text())
 	locOnly := loc.Clone()
 	locOnly.Find("div").Remove()
 	d.Location = clean(locOnly.Text())

@@ -94,8 +94,8 @@ func (s *Store) ApplyChanges(ctx context.Context, c Changes) (Applied, error) {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO listings (id, unit_id, first_seen_at, last_seen_at,
 				url, title, location, price_eur, price_text, area_m2, floor, floors_total,
-				year_built, construction_status, heating, tier, trend, agency, photo_count)
-			VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+				year_built, construction_status, heating, tier, trend, agency, photo_count, street)
+			VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 			args...); err != nil {
 			return a, err
 		}
@@ -117,7 +117,7 @@ func (s *Store) ApplyChanges(ctx context.Context, c Changes) (Applied, error) {
 				floor = $10, floors_total = $11,
 				-- the card doesn't always state these; keep what the ad page told us
 				year_built = COALESCE($12, year_built), construction_status = COALESCE($13, construction_status),
-				heating = COALESCE($14, heating),
+				heating = COALESCE($14, heating), street = COALESCE($19, street),
 				tier = $15, trend = $16, agency = $17, photo_count = $18
 			WHERE id = $1`, args...); err != nil {
 			return a, err
@@ -189,12 +189,13 @@ func (s *Store) ApplyChanges(ctx context.Context, c Changes) (Applied, error) {
 	return a, tx.Commit(ctx)
 }
 
-// cardArgs returns the card columns in the order used by ApplyChanges ($4..$18).
+// cardArgs returns the card columns in the order used by ApplyChanges ($4..$19).
 func cardArgs(c imot.Card) []any {
 	return []any{
 		c.URL, c.Title, c.Location, c.PriceEUR, c.PriceText, c.AreaM2, c.Floor, c.FloorsTotal,
 		c.YearBuilt, nullIfEmpty(string(c.Construction)), nullIfEmpty(string(c.Heating)),
 		string(c.Tier), nullIfEmpty(c.Trend), nullIfEmpty(c.Agency), c.PhotoCount,
+		nullIfEmpty(c.Street),
 	}
 }
 

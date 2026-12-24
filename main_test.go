@@ -124,6 +124,7 @@ type = "tristaen"
 	for _, q := range []string{
 		"max_price=300000&sort=price", "build_type=Тухла&build_type=Панел&features=Асансьор", "build_type=Панел",
 		"min_area=100&not_top_floor=true", "posted=1d", "posted=36500d", "status=removed", "private=true",
+		"street=ул.+Алабин", "q=алабин", "q=няма-такава-дума", "q=100%25",
 	} {
 		getJSON(t, srv.URL+"/listings?"+q, &res)
 		if n := rowsOn(t, srv.URL+"/?"+q, 200); n != res.Total {
@@ -133,6 +134,14 @@ type = "tristaen"
 	rowsOn(t, srv.URL+"/?page=99", 200)
 	rowsOn(t, srv.URL+"/?posted=soon", 400)
 	rowsOn(t, srv.URL+"/?sort=nonsense", 400)
+
+	getJSON(t, srv.URL+"/listings?street=бул.+Княгиня+Мария+Луиза", &res)
+	if res.Total != 2 {
+		t.Errorf("street filter found %d ads, want 2", res.Total)
+	}
+	if body := getPage(t, srv.URL+"/", 200); !strings.Contains(body, "бул. Княгиня Мария Луиза (2)</option>") {
+		t.Error("street drop-down lacks a counted street")
+	}
 
 	// a price change shows the old price crossed out
 	pool, err = pgxpool.New(ctx, dbURL)

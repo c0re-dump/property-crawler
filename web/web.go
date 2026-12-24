@@ -66,6 +66,7 @@ type view struct {
 	Q             url.Values
 	Units         []option // only when there is more than one
 	Posted        []option
+	Streets       []option
 	Seller        []option
 	Construction  []option
 	Heating       []option
@@ -150,6 +151,11 @@ func (w *Web) build(ctx context.Context, q url.Values) (*view, error) {
 		}
 	}
 	v.Posted = choices(q.Get("posted"), "", "Any time", "1d", "Last 24 hours", "3d", "Last 3 days", "7d", "Last 7 days", "30d", "Last 30 days")
+	streets := []string{"", "Any"}
+	for _, s := range opts.Streets {
+		streets = append(streets, s.Street, fmt.Sprintf("%s (%d)", s.Street, s.Ads))
+	}
+	v.Streets = choices(q.Get("street"), streets...)
 	v.Seller = choices(q.Get("private"), "", "Any", "true", "Private", "false", "Agency")
 	v.Construction = choices(q.Get("construction"), "", "Any", "built", "Built", "under_construction", "Under construction")
 	v.Heating = choices(q.Get("heating"), "", "Any", "tec", "ТЕЦ (district)", "local", "Local")
@@ -161,7 +167,7 @@ func (w *Web) build(ctx context.Context, q url.Values) (*view, error) {
 		v.Error = badParam.Error()
 		return v, nil
 	}
-	if len(f.BuildTypes) > 0 || len(f.Features) > 0 || f.Private != nil {
+	if len(f.BuildTypes) > 0 || len(f.Features) > 0 || f.Private != nil || f.Text != "" {
 		v.HiddenUnknown = opts.NoDetails
 	}
 
