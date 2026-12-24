@@ -111,6 +111,11 @@ func (c *Client) wait(ctx context.Context) error {
 // get fetches a URL and returns the raw body, with retries on network errors,
 // 429 and 5xx. 404 → ErrNotFound, Cloudflare block → ErrBlocked.
 func (c *Client) get(ctx context.Context, u string) ([]byte, error) {
+	return c.fetch(ctx, u, nil)
+}
+
+// fetch is get, or a form POST if form is set.
+func (c *Client) fetch(ctx context.Context, u string, form url.Values) ([]byte, error) {
 	u = c.resolve(u)
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -125,7 +130,7 @@ func (c *Client) get(ctx context.Context, u string) ([]byte, error) {
 		if err := c.wait(ctx); err != nil {
 			return nil, err
 		}
-		body, status, err := c.do(ctx, u)
+		body, status, err := c.do(ctx, u, form)
 		switch {
 		case err != nil:
 			lastErr = err
@@ -157,10 +162,17 @@ func (c *Client) resolve(u string) string {
 	return u
 }
 
-func (c *Client) do(ctx context.Context, u string) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+func (c *Client) do(ctx context.Context, u string, form url.Values) ([]byte, int, error) {
+	method, send := http.MethodGet, io.Reader(nil)
+	if form != nil {
+		method, send = http.MethodPost, strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, send)
 	if err != nil {
 		return nil, 0, err
+	}
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	req.Header.Set("User-Agent", c.ua)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
@@ -176,7 +188,7 @@ func (c *Client) do(ctx context.Context, u string) ([]byte, int, error) {
 	if err != nil {
 		return nil, resp.StatusCode, err
 	}
-	c.log.Debug("imot GET", "url", u, "status", resp.StatusCode, "bytes", len(body), "took", time.Since(start))
+	c.log.Debug("imot "+method, "url", u, "status", resp.StatusCode, "bytes", len(body), "took", time.Since(start))
 	return body, resp.StatusCode, nil
 }
 

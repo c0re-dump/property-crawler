@@ -12,11 +12,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/text/encoding/charmap"
 
 	"github.com/c0re-dump/property-crawler/store"
 )
@@ -124,7 +126,7 @@ type = "tristaen"
 	for _, q := range []string{
 		"max_price=300000&sort=price", "build_type=Тухла&build_type=Панел&features=Асансьор", "build_type=Панел",
 		"min_area=100&not_top_floor=true", "posted=1d", "posted=36500d", "status=removed", "private=true",
-		"street=ул.+Алабин", "q=алабин", "q=няма-такава-дума", "q=100%25",
+		"street=ул.+Алабин", "q=алабин", "q=няма-такава-дума", "q=100%25", "price_move=down", "price_move=up", "sort=change",
 	} {
 		getJSON(t, srv.URL+"/listings?"+q, &res)
 		if n := rowsOn(t, srv.URL+"/?"+q, 200); n != res.Total {
@@ -143,6 +145,25 @@ type = "tristaen"
 		t.Error("street drop-down lacks a counted street")
 	}
 
+	// ads imot.bg marks as moved have their past prices, the others only what we saw
+	getJSON(t, srv.URL+"/listings?status=all", &res)
+	moved := 0
+	for _, l := range res.Listings {
+		switch {
+		case l.Trend == nil && l.PrevPrice != nil:
+			t.Errorf("%s: unmarked but has a previous price", l.ID)
+		case l.Trend != nil && l.PriceEUR != nil:
+			moved++
+			if l.PrevPrice == nil || *l.PrevPrice != *l.PriceEUR+10000 || *l.PriceMove != "DOWN" {
+				t.Errorf("%s: previous price %v, move %v", l.ID, l.PrevPrice, l.PriceMove)
+			}
+		}
+	}
+	if body := getPage(t, srv.URL+"/", 200); moved == 0 || strings.Count(body, "▼ 10\u00a0000") != moved {
+		t.Errorf("%d ads moved, page shows %d", moved, strings.Count(body, "▼ 10\u00a0000"))
+	}
+	rowsOn(t, srv.URL+"/?price_move=sideways", 400)
+
 	// a price change shows the old price crossed out
 	pool, err = pgxpool.New(ctx, dbURL)
 	if err != nil {
@@ -158,8 +179,8 @@ type = "tristaen"
 	if _, err := pool.Exec(ctx, `INSERT INTO price_history (listing_id, observed_at, price_eur) VALUES ('1c179650094512642', now() + interval '1 hour', 400000)`); err != nil {
 		t.Fatal(err)
 	}
-	if body := getPage(t, srv.URL+"/", 200); strings.Count(body, "<s>") != 1 || !strings.Contains(body, "<s>430\u00a0000</s>") {
-		t.Error("old price not shown exactly once")
+	if body := getPage(t, srv.URL+"/", 200); strings.Count(body, "<s>") != moved+1 || !strings.Contains(body, "<s>430\u00a0000</s>") {
+		t.Error("old price not shown")
 	}
 }
 
@@ -215,6 +236,14 @@ func fakeImot(t *testing.T) http.Handler {
 			w.Write(search)
 		case strings.HasPrefix(p, "/obiavi/prodazhbi/grad-sofiya/tsentar/tristaen/p-"):
 			w.Write(empty)
+		case p == "/pcgi/subscript.cgi" && r.Method == http.MethodPost: // every ad dropped by 10 000 €
+			now, _ := strconv.Atoi(r.FormValue("pr"))
+			table := fmt.Sprintf(`<div>Дата и час</div><div>Промяна</div><div>Цена</div><div></div>`+
+				`<div>Начало</div><div></div><div>%d €</div><div></div>`+
+				`<div>18.12.2026г. в 16.20 ч.</div><div>- 10 000 €</div><div>%d €</div><div></div>`, now+10000, now)
+			body, _ := json.Marshal(map[string]any{"result": 1, "table": table})
+			body, _ = charmap.Windows1251.NewEncoder().Bytes(body)
+			w.Write(body)
 		case strings.HasPrefix(p, "/obiava-"):
 			w.Write(ad)
 		default:

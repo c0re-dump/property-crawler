@@ -45,23 +45,35 @@ type Listing struct {
 	Private      *bool      `json:"private_seller"`
 	EnrichedAt   *time.Time `json:"enriched_at"`
 	PostedAt     *time.Time `json:"posted_at"`       // from the ad ID
-	PrevPrice    *int       `json:"previous_price"`  // price before the last change, if it ever changed
+	PrevPrice    *int       `json:"previous_price"`  // price before the last change, if known
+	FirstPrice   *int       `json:"first_price"`     // earliest price we know of
+	PriceMove    *string    `json:"price_move"`      // last change: "UP" or "DOWN"
 	Match        *Match     `json:"match,omitempty"` // where the description contains the searched text
 }
+
+// priceMove is the direction of the last price change: from the recorded prices,
+// or from imot.bg's marker while we don't have them.
+const priceMove = `CASE WHEN previous_price IS NULL THEN trend WHEN price_eur < previous_price THEN 'DOWN' ELSE 'UP' END`
 
 const listingCols = `id, unit_id, url, title, location, street, price_eur, price_text, area_m2::float8, price_per_m2::float8,
 	floor, floors_total, year_built, construction_status, heating, tier, trend, agency, photo_count,
 	status, first_seen_at, last_seen_at, removed_at, build_type, gas, features, published_at, edited_at,
 	views, private_seller, enriched_at, posted_at,
-	(SELECT ph.price_eur FROM price_history ph WHERE ph.listing_id = listings.id
-	 ORDER BY ph.observed_at DESC OFFSET 1 LIMIT 1) AS previous_price`
+	previous_price, first_price, 
+	` + priceMove
+
+// listingFrom adds to every ad its last different price and its first one.
+const listingFrom = `listings LEFT JOIN LATERAL (
+	SELECT (array_agg(ph.price_eur ORDER BY ph.observed_at DESC) FILTER (WHERE ph.price_eur <> listings.price_eur))[1] AS previous_price,
+	       (array_agg(ph.price_eur ORDER BY ph.observed_at) FILTER (WHERE ph.price_eur IS NOT NULL))[1] AS first_price
+	FROM price_history ph WHERE ph.listing_id = listings.id) moves ON true`
 
 func scanListing(r pgx.Row, extra ...any) (Listing, error) {
 	var l Listing
 	dest := []any{&l.ID, &l.UnitID, &l.URL, &l.Title, &l.Location, &l.Street, &l.PriceEUR, &l.PriceText, &l.AreaM2, &l.PricePerM2,
 		&l.Floor, &l.FloorsTotal, &l.YearBuilt, &l.Construction, &l.Heating, &l.Tier, &l.Trend, &l.Agency, &l.PhotoCount,
 		&l.Status, &l.FirstSeenAt, &l.LastSeenAt, &l.RemovedAt, &l.BuildType, &l.Gas, &l.Features, &l.PublishedAt, &l.EditedAt,
-		&l.Views, &l.Private, &l.EnrichedAt, &l.PostedAt, &l.PrevPrice}
+		&l.Views, &l.Private, &l.EnrichedAt, &l.PostedAt, &l.PrevPrice, &l.FirstPrice, &l.PriceMove}
 	err := r.Scan(append(dest, extra...)...)
 	return l, err
 }
@@ -87,6 +99,7 @@ type ListingFilter struct {
 	Features     []string // all of, e.g. {"Асансьор", "С паркинг"}
 	Private      *bool
 	Streets      []string // any of, e.g. {"бул. Витоша"}
+	PriceMove    string   // "down" / "up": direction of the last price change
 	Text         string   // every word must appear in the street or description
 	Tiers        []string
 	SeenSince    *time.Time // first seen at or after
@@ -110,10 +123,13 @@ var SortOptions = map[string]string{
 	"-year":       "year_built DESC NULLS LAST",
 	"first_seen":  "first_seen_at ASC",
 	"-first_seen": "first_seen_at DESC",
-	"posted":      "posted_at ASC NULLS LAST",
-	"-posted":     "posted_at DESC NULLS LAST",
-	"published":   "published_at ASC NULLS LAST",
-	"-published":  "published_at DESC NULLS LAST",
+	// size of the last price change: biggest drop first, or biggest rise first
+	"change":     "(price_eur - previous_price)::float8 / NULLIF(previous_price, 0) ASC NULLS LAST",
+	"-change":    "(price_eur - previous_price)::float8 / NULLIF(previous_price, 0) DESC NULLS LAST",
+	"posted":     "posted_at ASC NULLS LAST",
+	"-posted":    "posted_at DESC NULLS LAST",
+	"published":  "published_at ASC NULLS LAST",
+	"-published": "published_at DESC NULLS LAST",
 }
 
 // SearchListings returns one page of matching ads and the total number of matches.
@@ -185,6 +201,13 @@ func (s *Store) SearchListings(ctx context.Context, f ListingFilter) ([]Listing,
 	if f.Private != nil {
 		add("private_seller = ?", *f.Private)
 	}
+	switch f.PriceMove {
+	case "":
+	case "down", "up":
+		add(priceMove+" = ?", strings.ToUpper(f.PriceMove))
+	default:
+		return nil, 0, fmt.Errorf("unknown price move %q", f.PriceMove)
+	}
 	if len(f.Streets) > 0 {
 		add("street = ANY(?)", f.Streets)
 	}
@@ -217,12 +240,12 @@ func (s *Store) SearchListings(ctx context.Context, f ListingFilter) ([]Listing,
 	}
 
 	var total int
-	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM listings WHERE "+cond, args...).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM "+listingFrom+" WHERE "+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	args = append(args, f.Limit, f.Offset)
-	q := fmt.Sprintf("SELECT %s, description FROM listings WHERE %s ORDER BY %s, id LIMIT $%d OFFSET $%d",
-		listingCols, cond, order, len(args)-1, len(args))
+	q := fmt.Sprintf("SELECT %s, description FROM %s WHERE %s ORDER BY %s, id LIMIT $%d OFFSET $%d",
+		listingCols, listingFrom, cond, order, len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, 0, err
@@ -304,7 +327,7 @@ func (s *Store) GetListing(ctx context.Context, id string) (*ListingDetail, erro
 	var photos []string
 	var desc *string
 	l, err := scanListing(s.pool.QueryRow(ctx,
-		"SELECT "+listingCols+", photos, description FROM listings WHERE id = $1", id), &photos, &desc)
+		"SELECT "+listingCols+", photos, description FROM "+listingFrom+" WHERE id = $1", id), &photos, &desc)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}

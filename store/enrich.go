@@ -66,6 +66,122 @@ func (s *Store) EnrichFailed(ctx context.Context, id string, cause error) error 
 	return err
 }
 
+// ---------------------------------------------------------------- price history
+
+type NeedsHistory struct {
+	ID       string
+	PriceEUR *int
+}
+
+// ListNeedingHistory returns active ads that imot.bg marks as moved up or down
+// and whose past prices we haven't read since, newest first.
+func (s *Store) ListNeedingHistory(ctx context.Context, limit, maxAttempts int) ([]NeedsHistory, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, price_eur FROM listings
+		WHERE trend IS NOT NULL AND history_read_at IS NULL AND status = 'active' AND history_attempts < $2
+		ORDER BY posted_at DESC NULLS LAST, id
+		LIMIT $1`, limit, maxAttempts)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[NeedsHistory])
+}
+
+// SaveHistory replaces what we observed ourselves with imot.bg's own history,
+// which goes back to the day the ad was posted and has exact times.
+func (s *Store) SaveHistory(ctx context.Context, id string, past []imot.PastPrice, at time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var price *int
+	var posted *time.Time
+	var observed time.Time // when we last recorded a price ourselves
+	err = tx.QueryRow(ctx, `
+		SELECT price_eur, posted_at, coalesce((SELECT max(observed_at) FROM price_history WHERE listing_id = id), last_seen_at)
+		FROM listings WHERE id = $1 FOR UPDATE`, id).Scan(&price, &posted, &observed)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM price_history WHERE listing_id = $1`, id); err != nil {
+		return err
+	}
+	for _, p := range historyPoints(past, posted, price, observed) {
+		if _, err := tx.Exec(ctx, `INSERT INTO price_history (listing_id, observed_at, price_eur) VALUES ($1, $2, $3)`,
+			id, p.At, p.PriceEUR); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE listings SET history_read_at = $2 WHERE id = $1`, id, at); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// historyPoints gives every past price a distinct time, in order. The starting
+// price gets the time the ad was posted. If imot.bg's list doesn't end at the
+// price we have, ours is added at the end.
+func historyPoints(past []imot.PastPrice, posted *time.Time, price *int, observed time.Time) []PricePoint {
+	var out []PricePoint
+	add := func(at time.Time, p *int) {
+		if n := len(out); n > 0 && !at.After(out[n-1].At) {
+			at = out[n-1].At.Add(time.Second) // times are only given to the minute
+		}
+		out = append(out, PricePoint{At: at, PriceEUR: p})
+	}
+	for i, p := range past {
+		at := p.At
+		if i == 0 {
+			switch {
+			case posted != nil && (len(past) == 1 || posted.Before(past[1].At)):
+				at = *posted
+			case len(past) > 1:
+				at = past[1].At.Add(-time.Second)
+			default:
+				at = observed
+			}
+		}
+		add(at, p.PriceEUR)
+	}
+	if n := len(out); n == 0 || !samePrice(out[n-1].PriceEUR, price) {
+		add(observed, price)
+	}
+	return out
+}
+
+func samePrice(a, b *int) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+// HistoryFailed records a failed attempt; after max attempts the ad is skipped
+// until its price moves again.
+func (s *Store) HistoryFailed(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE listings SET history_attempts = history_attempts + 1 WHERE id = $1`, id)
+	return err
+}
+
+// PriceHistories returns the recorded prices of the given ads, oldest first.
+func (s *Store) PriceHistories(ctx context.Context, ids []string) (map[string][]PricePoint, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT listing_id, observed_at, price_eur FROM price_history WHERE listing_id = ANY($1) ORDER BY observed_at`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]PricePoint{}
+	for rows.Next() {
+		var id string
+		var p PricePoint
+		if err := rows.Scan(&id, &p.At, &p.PriceEUR); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], p)
+	}
+	return out, rows.Err()
+}
+
 // ---------------------------------------------------------------- catalog
 
 // ReplaceCatalog stores the full list of valid search paths.

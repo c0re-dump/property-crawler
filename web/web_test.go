@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/c0re-dump/property-crawler/store"
 )
 
 func TestColumnsToggleAndKeepFilters(t *testing.T) {
@@ -12,7 +14,7 @@ func TestColumnsToggleAndKeepFilters(t *testing.T) {
 	if got, want := cols[0].URL, "/?features=A&features=B&max_price=300000&sort=-price"; got != want || cols[0].Arrow != "▲" {
 		t.Errorf("sorted column: %q %q, want %q ▲", got, cols[0].Arrow, want)
 	}
-	if got, want := cols[2].URL, "/?features=A&features=B&max_price=300000&sort=-area"; got != want {
+	if got, want := cols[3].URL, "/?features=A&features=B&max_price=300000&sort=-area"; got != want {
 		t.Errorf("other column: %q, want %q", got, want)
 	}
 }
@@ -50,5 +52,30 @@ func TestFormatting(t *testing.T) {
 		if got := ago(d); got != want {
 			t.Errorf("ago(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+func TestPriceChange(t *testing.T) {
+	p := func(n int) *int { return &n }
+	up, down := "UP", "DOWN"
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 9, 0, 0, 0, time.UTC) }
+
+	// 420 → 399 → 420: the last change is up, overall nothing
+	c := priceChange(store.Listing{PriceEUR: p(420000), PrevPrice: p(399000), FirstPrice: p(420000), PriceMove: &up},
+		[]store.PricePoint{{At: day(1), PriceEUR: p(420000)}, {At: day(15), PriceEUR: p(399000)}, {At: day(18), PriceEUR: p(420000)}}, time.UTC)
+	if c.Down || c.Amount != "21\u00a0000" || c.Percent != "+5%" || c.At == nil || !c.At.Equal(day(18)) || c.Overall != "0 overall" {
+		t.Errorf("up: %+v", c)
+	}
+	c = priceChange(store.Listing{PriceEUR: p(378000), PrevPrice: p(380000), FirstPrice: p(380000), PriceMove: &down},
+		[]store.PricePoint{{At: day(1), PriceEUR: p(380000)}, {At: day(17), PriceEUR: p(378000)}}, time.UTC)
+	if !c.Down || c.Percent != "−0.5%" || c.Overall != "" {
+		t.Errorf("down: %+v", c)
+	}
+	// only imot.bg's marker so far
+	if c = priceChange(store.Listing{PriceEUR: p(1), PriceMove: &down}, nil, time.UTC); !c.Down || c.Amount != "" {
+		t.Errorf("marker only: %+v", c)
+	}
+	if priceChange(store.Listing{PriceEUR: p(1)}, nil, time.UTC) != nil {
+		t.Error("no move expected")
 	}
 }

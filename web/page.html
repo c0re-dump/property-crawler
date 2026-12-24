@@ -19,6 +19,7 @@
 
   <label>Street <select name="street">{{template "options" .Streets}}</select></label>
 
+  <label>Price moved <select name="price_move">{{template "options" .Moved}}</select></label>
   <fieldset class="range"><legend>Price, €</legend>
     <input type="number" name="min_price" value="{{.Q.Get "min_price"}}" placeholder="from" aria-label="Price from">
     <input type="number" name="max_price" value="{{.Q.Get "max_price"}}" placeholder="to" aria-label="Price to"></fieldset>
@@ -65,6 +66,8 @@
     {{range .Listings}}<tr{{if eq .Status "removed"}} class="removed"{{end}}>
       <td class="num price"><a class="ad" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{if .PriceEUR}}{{money .PriceEUR}}{{else}}on request{{end}}</a>
         {{- if changed .PriceEUR .PrevPrice}} <s>{{money .PrevPrice}}</s>{{end}}</td>
+      <td class="num change">{{$url := .URL}}{{with .Change}}<a href="{{$url}}" target="_blank" rel="noopener noreferrer" title="{{.History}}"><b class="{{if .Down}}down{{else}}up{{end}}">{{if .Down}}▼{{else}}▲{{end}}{{with .Amount}} {{.}}{{end}}</b>{{with .Percent}} ({{.}}){{end}}
+        {{- with .At}}<small>{{ago .}}</small>{{end}}{{with .Overall}}<small>{{.}}</small>{{end}}</a>{{end}}</td>
       <td class="num">{{with .PricePerM2}}{{round .}}{{end}}</td>
       <td class="num">{{with .AreaM2}}{{area .}}{{end}}</td>
       <td class="num">{{if .Floor}}{{.Floor}}{{if .FloorsTotal}}/{{.FloorsTotal}}{{end}}{{end}}</td>

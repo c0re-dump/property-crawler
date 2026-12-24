@@ -118,6 +118,9 @@ func (s *Store) ApplyChanges(ctx context.Context, c Changes) (Applied, error) {
 				-- the card doesn't always state these; keep what the ad page told us
 				year_built = COALESCE($12, year_built), construction_status = COALESCE($13, construction_status),
 				heating = COALESCE($14, heating), street = COALESCE($19, street),
+				-- a changed marker means the price moved, even if it's back where we last saw it
+				history_read_at = CASE WHEN trend IS DISTINCT FROM $16 THEN NULL ELSE history_read_at END,
+				history_attempts = CASE WHEN trend IS DISTINCT FROM $16 THEN 0 ELSE history_attempts END,
 				tier = $15, trend = $16, agency = $17, photo_count = $18
 			WHERE id = $1`, args...); err != nil {
 			return a, err
@@ -139,7 +142,8 @@ func (s *Store) ApplyChanges(ctx context.Context, c Changes) (Applied, error) {
 			return a, err
 		}
 		// the agency may have edited the text too: fetch the ad page again
-		if _, err := tx.Exec(ctx, `UPDATE listings SET enriched_at = NULL, enrich_attempts = 0 WHERE id = $1`, pc.ID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE listings SET enriched_at = NULL, enrich_attempts = 0,
+				history_read_at = NULL, history_attempts = 0 WHERE id = $1`, pc.ID); err != nil {
 			return a, err
 		}
 		a.PriceChanges++

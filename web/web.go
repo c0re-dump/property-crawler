@@ -67,6 +67,7 @@ type view struct {
 	Units         []option // only when there is more than one
 	Posted        []option
 	Streets       []option
+	Moved         []option
 	Seller        []option
 	Construction  []option
 	Heating       []option
@@ -79,11 +80,16 @@ type view struct {
 
 	// the results
 	Columns  []column
-	Listings []store.Listing
+	Listings []row
 	Total    int
 	From, To int
 	Pages    []pageLink
 	First    string // address of page 1
+}
+
+type row struct {
+	store.Listing
+	Change *change // nil = the price hasn't moved
 }
 
 type option struct {
@@ -156,6 +162,7 @@ func (w *Web) build(ctx context.Context, q url.Values) (*view, error) {
 		streets = append(streets, s.Street, fmt.Sprintf("%s (%d)", s.Street, s.Ads))
 	}
 	v.Streets = choices(q.Get("street"), streets...)
+	v.Moved = choices(q.Get("price_move"), "", "Any", "down", "Down ▼", "up", "Up ▲")
 	v.Seller = choices(q.Get("private"), "", "Any", "true", "Private", "false", "Agency")
 	v.Construction = choices(q.Get("construction"), "", "Any", "built", "Built", "under_construction", "Under construction")
 	v.Heating = choices(q.Get("heating"), "", "Any", "tec", "ТЕЦ (district)", "local", "Local")
@@ -174,8 +181,21 @@ func (w *Web) build(ctx context.Context, q url.Values) (*view, error) {
 	page, _ := strconv.Atoi(q.Get("page"))
 	page = min(max(page, 1), maxPage)
 	f.Sort, f.Limit, f.Offset = v.Sort, perPage, (page-1)*perPage
-	if v.Listings, v.Total, err = w.store.SearchListings(ctx, f); err != nil {
+	ads, total, err := w.store.SearchListings(ctx, f)
+	if err != nil {
 		return nil, err
+	}
+	ids := make([]string, len(ads))
+	for i, l := range ads {
+		ids[i] = l.ID
+	}
+	past, err := w.store.PriceHistories(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	v.Total = total
+	for _, l := range ads {
+		v.Listings = append(v.Listings, row{l, priceChange(l, past[l.ID], w.loc)})
 	}
 
 	if n := len(v.Listings); n > 0 {
@@ -222,6 +242,7 @@ func checks(known, ticked []string) []option {
 func columns(q url.Values, sort string) []column {
 	cols := []struct{ label, class, key, first string }{
 		{"Price", "num", "price", "price"},
+		{"Change", "num", "change", "change"},
 		{"€/m²", "num", "ppm2", "ppm2"},
 		{"m²", "num", "area", "-area"},
 		{"Floor", "num", "floor", "floor"},

@@ -6,6 +6,8 @@
   --muted: light-dark(#5d656e, #9ba3ac);
   --line: light-dark(#dfe2e5, #31363c);
   --link: light-dark(#0b5cad, #7db8f5);
+  --down: light-dark(#157a3c, #5fd08a);
+  --up: light-dark(#b3261e, #ff8f86);
   --hover: light-dark(#f0f5fb, #20272f);
 }
 * { box-sizing: border-box; }
@@ -46,6 +48,11 @@ th a:hover, th[aria-sort] { color: var(--text); }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .price a { font-weight: 600; text-decoration: none; }
 .price s { display: block; color: var(--muted); }
+/* a link of its own, above the row's, so its tooltip with past prices works */
+.change a { position: relative; z-index: 1; display: block; color: var(--muted); text-decoration: none; }
+.change small { display: block; font-size: 12px; }
+.down { color: var(--down); }
+.up { color: var(--up); }
 .posted { white-space: nowrap; }
 .details { min-width: 280px; }
 .street { min-width: 130px; max-width: 200px; }

@@ -264,3 +264,25 @@ func TestCardStreet(t *testing.T) {
 		check(t, info, c.Street, want)
 	}
 }
+
+func TestParseHistory(t *testing.T) {
+	// real response, with a price on request added at the end
+	body := `{"table":"\n <div>Дата и час</div>\n <div>Промяна</div>\n <div>Цена</div>\n <div>&nbsp;</div>\n <div>Начало</div>\n <div>&nbsp;</div>\n <div> 388 000 €</div>\n <div><inf>Не се начислява ДДС</inf></div>\n <div>17.12.2026г. в 09.45 ч.</div>\n <div class=\"down\">- 8 000 €</div>\n <div> 380 000 €</div>\n <div><inf>Не се начислява ДДС</inf></div>\n <div>17.12.2026г. в 12.00 ч.</div>\n <div class=\"down\">- 380 000 €</div>\n <div> 0 €</div>\n <div></div>","result":1}`
+	got, err := parseHistory([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PastPrice{
+		{PriceEUR: ip(388000)},
+		{At: time.Date(2026, 12, 17, 9, 45, 0, 0, sofia), PriceEUR: ip(380000)},
+		{At: time.Date(2026, 12, 17, 12, 0, 0, 0, sofia)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("history = %+v, want %+v", got, want)
+	}
+	for _, bad := range []string{`<html>`, `{"table":""}`, `{"table":"<div>a</div>"}`} {
+		if _, err := parseHistory([]byte(bad)); err == nil {
+			t.Errorf("no error for %q", bad)
+		}
+	}
+}

@@ -19,6 +19,7 @@ Every ad belongs to exactly one unit.
 | quick sweep | every `quick_every` (45m) | the unit's "last 3 days" list (`sort=5`), all pages | new ads, recent price changes |
 | full sweep | at `full_at` times (06:00) | every results page of the unit | every current price; ads taken down |
 | enrichment | whenever nothing else is due | each ad's own page, once | build type, features, gas, description, photos, publish date |
+| price history | for ads imot.bg marks as moved up or down, and after a price change | the ad's own price history | every earlier price, back to the day it was posted |
 | catalog | weekly | imot.bg's category sitemaps | which units exist (config check) |
 
 Rules worth knowing:
@@ -98,8 +99,8 @@ GET /healthz
 `unit=1,2` · `status=active|removed|all` · `min_price` `max_price` · `min_ppm2` `max_ppm2` ·
 `min_area` `max_area` · `min_floor` `max_floor` · `not_top_floor=true` · `min_year` `max_year` ·
 `construction=built|under_construction` · `heating=tec|local` · `build_type=Тухла,Панел` (any) ·
-`features=Асансьор,С паркинг` (all) · `private=true|false` · `street=бул. Витоша` (any) · `q=Витоша` (all words, in street or description) · `tier=TOP,VIP,regular` ·
-`since=2026-12-01` (first seen) · `posted=7d` (posted in the last 7 days) · `sort=price|-price|ppm2|-ppm2|area|-area|floor|-floor|year|-year|first_seen|-first_seen|posted|-posted|published|-published` ·
+`features=Асансьор,С паркинг` (all) · `private=true|false` · `street=бул. Витоша` (any) · `price_move=down|up` · `q=Витоша` (all words, in street or description) · `tier=TOP,VIP,regular` ·
+`since=2026-12-01` (first seen) · `posted=7d` (posted in the last 7 days) · `sort=price|-price|ppm2|-ppm2|area|-area|floor|-floor|year|-year|first_seen|-first_seen|change|-change|posted|-posted|published|-published` ·
 `limit` (≤500) · `offset`
 
 ```sh
