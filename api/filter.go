@@ -22,37 +22,38 @@ import (
 //	posted=7d (posted on imot.bg in the last 7 days)
 //	sort=price|-price|ppm2|-ppm2|area|-area|floor|-floor|year|-year|first_seen|-first_seen|change|-change|posted|-posted|published|-published
 //	street=бул. Витоша,ул. Алабин (any of)  q=words that must all be in the street or description
-//	price_move=down|up (direction of the last price change)
+//	price_move=down|up (direction of the last price change)  price_changed=7d (it was in the last 7 days)
 //	lists can also be repeated: build_type=Тухла&build_type=Панел
 //	limit (default 50, max 500), offset
 func ParseFilter(v url.Values) (store.ListingFilter, error) {
 	q := params{v, nil}
 	f := store.ListingFilter{
-		UnitIDs:      q.int64s("unit"),
-		Status:       q.str("status"),
-		MinPrice:     q.int("min_price"),
-		MaxPrice:     q.int("max_price"),
-		MinPPM2:      q.float("min_ppm2"),
-		MaxPPM2:      q.float("max_ppm2"),
-		MinArea:      q.float("min_area"),
-		MaxArea:      q.float("max_area"),
-		MinFloor:     q.int("min_floor"),
-		MaxFloor:     q.int("max_floor"),
-		NotTopFloor:  q.str("not_top_floor") == "true",
-		MinYear:      q.int("min_year"),
-		MaxYear:      q.int("max_year"),
-		Construction: q.str("construction"),
-		Heating:      q.str("heating"),
-		BuildTypes:   q.list("build_type"),
-		Features:     q.list("features"),
-		Private:      q.bool("private"),
-		Streets:      q.list("street"),
-		PriceMove:    q.str("price_move"),
-		Text:         q.str("q"),
-		Tiers:        q.list("tier"),
-		SeenSince:    q.time("since"),
-		PostedSince:  q.daysAgo("posted"),
-		Sort:         q.str("sort"),
+		UnitIDs:           q.int64s("unit"),
+		Status:            q.str("status"),
+		MinPrice:          q.int("min_price"),
+		MaxPrice:          q.int("max_price"),
+		MinPPM2:           q.float("min_ppm2"),
+		MaxPPM2:           q.float("max_ppm2"),
+		MinArea:           q.float("min_area"),
+		MaxArea:           q.float("max_area"),
+		MinFloor:          q.int("min_floor"),
+		MaxFloor:          q.int("max_floor"),
+		NotTopFloor:       q.str("not_top_floor") == "true",
+		MinYear:           q.int("min_year"),
+		MaxYear:           q.int("max_year"),
+		Construction:      q.str("construction"),
+		Heating:           q.str("heating"),
+		BuildTypes:        q.list("build_type"),
+		Features:          q.list("features"),
+		Private:           q.bool("private"),
+		Streets:           q.list("street"),
+		PriceChangedSince: q.daysAgo("price_changed"),
+		PriceMove:         q.str("price_move"),
+		Text:              q.str("q"),
+		Tiers:             q.list("tier"),
+		SeenSince:         q.time("since"),
+		PostedSince:       q.daysAgo("posted"),
+		Sort:              q.str("sort"),
 	}
 	if v := q.int("limit"); v != nil {
 		f.Limit = *v

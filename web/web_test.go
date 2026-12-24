@@ -61,7 +61,8 @@ func TestPriceChange(t *testing.T) {
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 9, 0, 0, 0, time.UTC) }
 
 	// 420 → 399 → 420: the last change is up, overall nothing
-	c := priceChange(store.Listing{PriceEUR: p(420000), PrevPrice: p(399000), FirstPrice: p(420000), PriceMove: &up},
+	changed := day(18)
+	c := priceChange(store.Listing{PriceChangedAt: &changed, PriceEUR: p(420000), PrevPrice: p(399000), FirstPrice: p(420000), PriceMove: &up},
 		[]store.PricePoint{{At: day(1), PriceEUR: p(420000)}, {At: day(15), PriceEUR: p(399000)}, {At: day(18), PriceEUR: p(420000)}}, time.UTC)
 	if c.Down || c.Amount != "21\u00a0000" || c.Percent != "+5%" || c.At == nil || !c.At.Equal(day(18)) || c.Overall != "0 overall" {
 		t.Errorf("up: %+v", c)

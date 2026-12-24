@@ -11,44 +11,45 @@ import (
 
 // Listing is an ad as returned by the API.
 type Listing struct {
-	ID           string     `json:"id"`
-	UnitID       int64      `json:"unit_id"`
-	URL          string     `json:"url"`
-	Title        string     `json:"title"`
-	Location     string     `json:"location"`
-	Street       *string    `json:"street"`
-	PriceEUR     *int       `json:"price_eur"`
-	PriceText    string     `json:"price_text"`
-	AreaM2       *float64   `json:"area_m2"`
-	PricePerM2   *float64   `json:"price_per_m2"`
-	Floor        *int       `json:"floor"`
-	FloorsTotal  *int       `json:"floors_total"`
-	YearBuilt    *int       `json:"year_built"`
-	Construction *string    `json:"construction_status"`
-	Heating      *string    `json:"heating"`
-	Tier         string     `json:"tier"`
-	Trend        *string    `json:"trend"`
-	Agency       *string    `json:"agency"`
-	PhotoCount   *int       `json:"photo_count"`
-	Status       string     `json:"status"`
-	FirstSeenAt  time.Time  `json:"first_seen_at"`
-	LastSeenAt   time.Time  `json:"last_seen_at"`
-	RemovedAt    *time.Time `json:"removed_at"`
-	BuildType    *string    `json:"build_type"`
-	Gas          *bool      `json:"gas"`
-	Features     []string   `json:"features"`
-	Photos       []string   `json:"photos,omitempty"`
-	Description  *string    `json:"description,omitempty"`
-	PublishedAt  *time.Time `json:"published_at"`
-	EditedAt     *time.Time `json:"edited_at"`
-	Views        *int       `json:"views"`
-	Private      *bool      `json:"private_seller"`
-	EnrichedAt   *time.Time `json:"enriched_at"`
-	PostedAt     *time.Time `json:"posted_at"`       // from the ad ID
-	PrevPrice    *int       `json:"previous_price"`  // price before the last change, if known
-	FirstPrice   *int       `json:"first_price"`     // earliest price we know of
-	PriceMove    *string    `json:"price_move"`      // last change: "UP" or "DOWN"
-	Match        *Match     `json:"match,omitempty"` // where the description contains the searched text
+	ID             string     `json:"id"`
+	UnitID         int64      `json:"unit_id"`
+	URL            string     `json:"url"`
+	Title          string     `json:"title"`
+	Location       string     `json:"location"`
+	Street         *string    `json:"street"`
+	PriceEUR       *int       `json:"price_eur"`
+	PriceText      string     `json:"price_text"`
+	AreaM2         *float64   `json:"area_m2"`
+	PricePerM2     *float64   `json:"price_per_m2"`
+	Floor          *int       `json:"floor"`
+	FloorsTotal    *int       `json:"floors_total"`
+	YearBuilt      *int       `json:"year_built"`
+	Construction   *string    `json:"construction_status"`
+	Heating        *string    `json:"heating"`
+	Tier           string     `json:"tier"`
+	Trend          *string    `json:"trend"`
+	Agency         *string    `json:"agency"`
+	PhotoCount     *int       `json:"photo_count"`
+	Status         string     `json:"status"`
+	FirstSeenAt    time.Time  `json:"first_seen_at"`
+	LastSeenAt     time.Time  `json:"last_seen_at"`
+	RemovedAt      *time.Time `json:"removed_at"`
+	BuildType      *string    `json:"build_type"`
+	Gas            *bool      `json:"gas"`
+	Features       []string   `json:"features"`
+	Photos         []string   `json:"photos,omitempty"`
+	Description    *string    `json:"description,omitempty"`
+	PublishedAt    *time.Time `json:"published_at"`
+	EditedAt       *time.Time `json:"edited_at"`
+	Views          *int       `json:"views"`
+	Private        *bool      `json:"private_seller"`
+	EnrichedAt     *time.Time `json:"enriched_at"`
+	PostedAt       *time.Time `json:"posted_at"`        // from the ad ID
+	PrevPrice      *int       `json:"previous_price"`   // price before the last change, if known
+	FirstPrice     *int       `json:"first_price"`      // earliest price we know of
+	PriceMove      *string    `json:"price_move"`       // last change: "UP" or "DOWN"
+	PriceChangedAt *time.Time `json:"price_changed_at"` // when it last changed, if known
+	Match          *Match     `json:"match,omitempty"`  // where the description contains the searched text
 }
 
 // priceMove is the direction of the last price change: from the recorded prices,
@@ -60,54 +61,61 @@ const listingCols = `id, unit_id, url, title, location, street, price_eur, price
 	floor, floors_total, year_built, construction_status, heating, tier, trend, agency, photo_count,
 	status, first_seen_at, last_seen_at, removed_at, build_type, gas, features, published_at, edited_at,
 	views, private_seller, enriched_at, posted_at,
-	previous_price, first_price, 
+	previous_price, first_price, price_changed_at, 
 	` + priceMove
 
-// listingFrom adds to every ad its last different price and its first one.
+// listingFrom adds to every ad its last different price, its first one, and when
+// it changed from the last different price to the current one.
 const listingFrom = `listings LEFT JOIN LATERAL (
-	SELECT (array_agg(ph.price_eur ORDER BY ph.observed_at DESC) FILTER (WHERE ph.price_eur <> listings.price_eur))[1] AS previous_price,
-	       (array_agg(ph.price_eur ORDER BY ph.observed_at) FILTER (WHERE ph.price_eur IS NOT NULL))[1] AS first_price
-	FROM price_history ph WHERE ph.listing_id = listings.id) moves ON true`
+	SELECT p.previous_price, p.first_price,
+	       (SELECT min(ph.observed_at) FROM price_history ph
+	        WHERE ph.listing_id = listings.id AND ph.price_eur IS NOT NULL AND ph.observed_at > p.previous_at) AS price_changed_at
+	FROM (
+		SELECT (array_agg(ph.price_eur ORDER BY ph.observed_at DESC) FILTER (WHERE ph.price_eur <> listings.price_eur))[1] AS previous_price,
+		       max(ph.observed_at) FILTER (WHERE ph.price_eur <> listings.price_eur) AS previous_at,
+		       (array_agg(ph.price_eur ORDER BY ph.observed_at) FILTER (WHERE ph.price_eur IS NOT NULL))[1] AS first_price
+		FROM price_history ph WHERE ph.listing_id = listings.id) p) moves ON true`
 
 func scanListing(r pgx.Row, extra ...any) (Listing, error) {
 	var l Listing
 	dest := []any{&l.ID, &l.UnitID, &l.URL, &l.Title, &l.Location, &l.Street, &l.PriceEUR, &l.PriceText, &l.AreaM2, &l.PricePerM2,
 		&l.Floor, &l.FloorsTotal, &l.YearBuilt, &l.Construction, &l.Heating, &l.Tier, &l.Trend, &l.Agency, &l.PhotoCount,
 		&l.Status, &l.FirstSeenAt, &l.LastSeenAt, &l.RemovedAt, &l.BuildType, &l.Gas, &l.Features, &l.PublishedAt, &l.EditedAt,
-		&l.Views, &l.Private, &l.EnrichedAt, &l.PostedAt, &l.PrevPrice, &l.FirstPrice, &l.PriceMove}
+		&l.Views, &l.Private, &l.EnrichedAt, &l.PostedAt, &l.PrevPrice, &l.FirstPrice, &l.PriceChangedAt, &l.PriceMove}
 	err := r.Scan(append(dest, extra...)...)
 	return l, err
 }
 
 // ListingFilter is a search over stored ads. Nil/empty fields don't filter.
 type ListingFilter struct {
-	UnitIDs      []int64
-	Status       string // "active" (default), "removed", "all"
-	MinPrice     *int
-	MaxPrice     *int
-	MinPPM2      *float64
-	MaxPPM2      *float64
-	MinArea      *float64
-	MaxArea      *float64
-	MinFloor     *int
-	MaxFloor     *int
-	NotTopFloor  bool
-	MinYear      *int
-	MaxYear      *int
-	Construction string   // "built" / "under_construction"
-	Heating      string   // "tec" / "local"
-	BuildTypes   []string // any of, e.g. {"Тухла"}
-	Features     []string // all of, e.g. {"Асансьор", "С паркинг"}
-	Private      *bool
-	Streets      []string // any of, e.g. {"бул. Витоша"}
-	PriceMove    string   // "down" / "up": direction of the last price change
-	Text         string   // every word must appear in the street or description
-	Tiers        []string
-	SeenSince    *time.Time // first seen at or after
-	PostedSince  *time.Time // posted on imot.bg at or after
-	Sort         string     // see SortOptions
-	Limit        int
-	Offset       int
+	UnitIDs           []int64
+	Status            string // "active" (default), "removed", "all"
+	MinPrice          *int
+	MaxPrice          *int
+	MinPPM2           *float64
+	MaxPPM2           *float64
+	MinArea           *float64
+	MaxArea           *float64
+	MinFloor          *int
+	MaxFloor          *int
+	NotTopFloor       bool
+	MinYear           *int
+	MaxYear           *int
+	Construction      string   // "built" / "under_construction"
+	Heating           string   // "tec" / "local"
+	BuildTypes        []string // any of, e.g. {"Тухла"}
+	Features          []string // all of, e.g. {"Асансьор", "С паркинг"}
+	Private           *bool
+	Streets           []string   // any of, e.g. {"бул. Витоша"}
+	PriceChangedSince *time.Time // price last changed at or after
+	PriceMove         string     // "down" / "up": direction of the last price change
+	Text              string     // every word must appear in the street or description
+	Tiers             []string
+	SeenSince         *time.Time // first seen at or after
+	PostedSince       *time.Time // posted on imot.bg at or after
+	Sort              string     // see SortOptions
+	Limit             int
+	Offset            int
 }
 
 // SortOptions maps the API's sort values to SQL. "-" means descending.
@@ -201,6 +209,9 @@ func (s *Store) SearchListings(ctx context.Context, f ListingFilter) ([]Listing,
 	}
 	if f.Private != nil {
 		add("private_seller = ?", *f.Private)
+	}
+	if f.PriceChangedSince != nil {
+		add("price_changed_at >= ?", *f.PriceChangedSince)
 	}
 	switch f.PriceMove {
 	case "":

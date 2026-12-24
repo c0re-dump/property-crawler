@@ -68,6 +68,7 @@ type view struct {
 	Posted        []option
 	Streets       []option
 	Moved         []option
+	Changed       []option
 	Seller        []option
 	Construction  []option
 	Heating       []option
@@ -162,6 +163,7 @@ func (w *Web) build(ctx context.Context, q url.Values) (*view, error) {
 		streets = append(streets, s.Street, fmt.Sprintf("%s (%d)", s.Street, s.Ads))
 	}
 	v.Streets = choices(q.Get("street"), streets...)
+	v.Changed = choices(q.Get("price_changed"), "", "Any time", "1d", "Last 24 hours", "3d", "Last 3 days", "7d", "Last 7 days", "30d", "Last 30 days")
 	v.Moved = choices(q.Get("price_move"), "", "Any", "down", "Down ▼", "up", "Up ▲")
 	v.Seller = choices(q.Get("private"), "", "Any", "true", "Private", "false", "Agency")
 	v.Construction = choices(q.Get("construction"), "", "Any", "built", "Built", "under_construction", "Under construction")

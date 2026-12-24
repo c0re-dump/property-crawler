@@ -126,7 +126,7 @@ type = "tristaen"
 	for _, q := range []string{
 		"max_price=300000&sort=price", "build_type=Тухла&build_type=Панел&features=Асансьор", "build_type=Панел",
 		"min_area=100&not_top_floor=true", "posted=1d", "posted=36500d", "status=removed", "private=true",
-		"street=ул.+Алабин", "q=алабин", "q=няма-такава-дума", "q=100%25", "price_move=down", "price_move=up", "sort=change",
+		"street=ул.+Алабин", "q=алабин", "q=няма-такава-дума", "q=100%25", "price_move=down", "price_move=up", "sort=change", "price_changed=30d&price_move=down",
 	} {
 		getJSON(t, srv.URL+"/listings?"+q, &res)
 		if n := rowsOn(t, srv.URL+"/?"+q, 200); n != res.Total {
@@ -169,6 +169,32 @@ type = "tristaen"
 		t.Errorf("%d ads moved, page shows %d", moved, strings.Count(body, "▼ 10\u00a0000"))
 	}
 	rowsOn(t, srv.URL+"/?price_move=sideways", 400)
+	rowsOn(t, srv.URL+"/?price_changed=lately", 400)
+	// 90 days ago higher, then on request, then the current price: changed when that last one appeared
+	for _, c := range []struct {
+		daysAgo, want int
+	}{{3, 1}, {30, 0}} {
+		const id = "1c178950006769798"
+		if _, err := pool.Exec(ctx, `DELETE FROM price_history WHERE listing_id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO price_history (listing_id, observed_at, price_eur)
+			SELECT id, now() - interval '90 days', price_eur + 20000 FROM listings WHERE id = $1
+			UNION ALL SELECT id, now() - make_interval(days => $2 + 1), NULL FROM listings WHERE id = $1
+			UNION ALL SELECT id, now() - make_interval(days => $2), price_eur FROM listings WHERE id = $1`, id, c.daysAgo); err != nil {
+			t.Fatal(err)
+		}
+		getJSON(t, srv.URL+"/listings?price_changed=7d", &res)
+		found := 0
+		for _, l := range res.Listings {
+			if l.ID == id {
+				found++
+			}
+		}
+		if found != c.want {
+			t.Errorf("changed %d days ago: found %d in the last 7 days, want %d", c.daysAgo, found, c.want)
+		}
+	}
 	// marked "down" by imot.bg, but its history repeats the same price: not a move
 	getJSON(t, srv.URL+"/listings?price_move=down", &res)
 	same, before := res.Listings[0].ID, res.Total
@@ -179,7 +205,6 @@ type = "tristaen"
 	if res.Total != before-1 {
 		t.Errorf("unmoved ad still counts as down: %d, want %d", res.Total, before-1)
 	}
-	moved--
 
 	// a price change shows the old price crossed out
 	if _, err := pool.Exec(ctx, `UPDATE listings SET price_eur = 400000 WHERE id = '1c179650094512642'`); err != nil {
@@ -191,7 +216,14 @@ type = "tristaen"
 	if _, err := pool.Exec(ctx, `INSERT INTO price_history (listing_id, observed_at, price_eur) VALUES ('1c179650094512642', now() + interval '1 hour', 400000)`); err != nil {
 		t.Fatal(err)
 	}
-	if body := getPage(t, srv.URL+"/", 200); strings.Count(body, "<s>") != moved+1 || !strings.Contains(body, "<s>430\u00a0000</s>") {
+	getJSON(t, srv.URL+"/listings", &res)
+	withOld := 0
+	for _, l := range res.Listings {
+		if l.PrevPrice != nil {
+			withOld++
+		}
+	}
+	if body := getPage(t, srv.URL+"/", 200); strings.Count(body, "<s>") != withOld || !strings.Contains(body, "<s>430\u00a0000</s>") {
 		t.Error("old price not shown")
 	}
 }

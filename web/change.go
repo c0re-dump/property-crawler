@@ -23,7 +23,7 @@ func priceChange(l store.Listing, past []store.PricePoint, loc *time.Location) *
 	if l.PriceMove == nil {
 		return nil
 	}
-	c := &change{Down: *l.PriceMove == "DOWN"}
+	c := &change{Down: *l.PriceMove == "DOWN", At: l.PriceChangedAt}
 	if l.PriceEUR == nil || l.PrevPrice == nil {
 		c.History = "Marked by imot.bg; the amount isn't known"
 		return c
@@ -33,16 +33,12 @@ func priceChange(l store.Listing, past []store.PricePoint, loc *time.Location) *
 	c.Percent = percent(diff, *l.PrevPrice)
 
 	var lines []string
-	for i, p := range past {
+	for _, p := range past {
 		price := "on request"
 		if p.PriceEUR != nil {
 			price = money(*p.PriceEUR) + " €"
 		}
 		lines = append(lines, p.At.In(loc).Format("2 Jan 2006")+": "+price)
-		// the change we show is the one that followed the last different price
-		if i > 0 && past[i-1].PriceEUR != nil && *past[i-1].PriceEUR == *l.PrevPrice {
-			c.At = &past[i].At
-		}
 	}
 	c.History = strings.Join(lines, "\n")
 	if l.FirstPrice != nil && len(past) > 2 {

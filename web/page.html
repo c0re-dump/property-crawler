@@ -20,6 +20,7 @@
   <label>Street <select name="street">{{template "options" .Streets}}</select></label>
 
   <label>Price moved <select name="price_move">{{template "options" .Moved}}</select></label>
+  <label>Price changed <select name="price_changed">{{template "options" .Changed}}</select></label>
   <fieldset class="range"><legend>Price, €</legend>
     <input type="number" name="min_price" value="{{.Q.Get "min_price"}}" placeholder="from" aria-label="Price from">
     <input type="number" name="max_price" value="{{.Q.Get "max_price"}}" placeholder="to" aria-label="Price to"></fieldset>
