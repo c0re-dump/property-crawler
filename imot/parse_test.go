@@ -1,6 +1,7 @@
 package imot
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -214,5 +215,30 @@ func dump(c Card) map[string]any {
 		"ID": c.ID, "Tier": c.Tier, "Price": f(c.PriceEUR), "PriceText": c.PriceText, "Trend": c.Trend,
 		"Area": area, "Floor": f(c.Floor), "Of": f(c.FloorsTotal), "Year": f(c.YearBuilt),
 		"Constr": c.Construction, "Heating": c.Heating, "Agency": c.Agency, "Photos": f(c.PhotoCount),
+	}
+}
+
+// Ads without photos have no gallery caption; the seller type then comes from
+// the contact block (markup copied from real pages, contact details removed).
+func TestSellerTypeWithoutPhotos(t *testing.T) {
+	const phone = `<div class="dealer2023 borderBox MB20"><div><span class="blockTitle">За контакт: </span><div class="phone MT0">0000000000</div>%s</div></div>`
+	const agency = `<div class="dealer2023 borderBox MB20"><grid><div><div class="type">Агенция:</div><div class="name">ПРИМЕР</div></div></grid></div>`
+	for name, c := range map[string]struct {
+		contact string
+		want    *bool
+	}{
+		"agency":     {fmt.Sprintf(phone, "") + agency, bp(false)},
+		"private":    {fmt.Sprintf(phone, " /Частно лице/"), bp(true)},
+		"not stated": {fmt.Sprintf(phone, ""), nil},
+	} {
+		doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<html><body><div class="adParams"></div>` + c.contact + `</body></html>`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := parseAd(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, name, d.Private, c.want)
 	}
 }

@@ -99,15 +99,7 @@ func parseAd(doc *goquery.Document) (*AdDetails, error) {
 		}
 	})
 
-	params := clean(doc.Find("div.params").First().Text())
-	switch {
-	case strings.Contains(params, "Частно лице"):
-		t := true
-		d.Private = &t
-	case strings.Contains(params, "Агенция"):
-		f := false
-		d.Private = &f
-	}
+	d.Private = sellerIsPrivate(doc)
 
 	doc.Find("div.carExtri .items > div").Each(func(_ int, s *goquery.Selection) {
 		f := clean(s.Text())
@@ -141,6 +133,30 @@ func parseAd(doc *goquery.Document) (*AdDetails, error) {
 		}
 	}
 	return d, nil
+}
+
+// sellerIsPrivate tells a private seller (true) from an agency (false). The
+// gallery caption states it, but ads without photos have no gallery, so fall
+// back to the contact block. nil = the page doesn't say.
+func sellerIsPrivate(doc *goquery.Document) *bool {
+	private, agency := true, false
+
+	caption := clean(doc.Find("div.params").First().Text())
+	switch {
+	case strings.Contains(caption, "Частно лице"):
+		return &private
+	case strings.Contains(caption, "Агенция"):
+		return &agency
+	}
+
+	contact := doc.Find("div.dealer2023")
+	switch {
+	case strings.HasPrefix(clean(contact.Find(".type").First().Text()), "Агенция"):
+		return &agency
+	case strings.Contains(clean(contact.Text()), "/Частно лице/"):
+		return &private
+	}
+	return nil
 }
 
 // "Тухла, Ще бъде въведен в експлоатация 2027 г." or "Въведен в експлоатация 1930 - 1939 г."
