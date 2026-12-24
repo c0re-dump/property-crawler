@@ -52,8 +52,9 @@ type Listing struct {
 }
 
 // priceMove is the direction of the last price change: from the recorded prices,
-// or from imot.bg's marker while we don't have them.
-const priceMove = `CASE WHEN previous_price IS NULL THEN trend WHEN price_eur < previous_price THEN 'DOWN' ELSE 'UP' END`
+// or from imot.bg's marker until its price history has been read. The marker alone
+// isn't reliable: it can say "down" when the history shows the same price again.
+const priceMove = `CASE WHEN previous_price IS NULL THEN (CASE WHEN history_read_at IS NULL THEN trend END) WHEN price_eur < previous_price THEN 'DOWN' ELSE 'UP' END`
 
 const listingCols = `id, unit_id, url, title, location, street, price_eur, price_text, area_m2::float8, price_per_m2::float8,
 	floor, floors_total, year_built, construction_status, heating, tier, trend, agency, photo_count,

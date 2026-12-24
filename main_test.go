@@ -145,6 +145,12 @@ type = "tristaen"
 		t.Error("street drop-down lacks a counted street")
 	}
 
+	pool, err = pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
 	// ads imot.bg marks as moved have their past prices, the others only what we saw
 	getJSON(t, srv.URL+"/listings?status=all", &res)
 	moved := 0
@@ -163,13 +169,19 @@ type = "tristaen"
 		t.Errorf("%d ads moved, page shows %d", moved, strings.Count(body, "▼ 10\u00a0000"))
 	}
 	rowsOn(t, srv.URL+"/?price_move=sideways", 400)
-
-	// a price change shows the old price crossed out
-	pool, err = pgxpool.New(ctx, dbURL)
-	if err != nil {
+	// marked "down" by imot.bg, but its history repeats the same price: not a move
+	getJSON(t, srv.URL+"/listings?price_move=down", &res)
+	same, before := res.Listings[0].ID, res.Total
+	if _, err := pool.Exec(ctx, `UPDATE price_history SET price_eur = (SELECT price_eur FROM listings WHERE id = $1) WHERE listing_id = $1`, same); err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	getJSON(t, srv.URL+"/listings?price_move=down", &res)
+	if res.Total != before-1 {
+		t.Errorf("unmoved ad still counts as down: %d, want %d", res.Total, before-1)
+	}
+	moved--
+
+	// a price change shows the old price crossed out
 	if _, err := pool.Exec(ctx, `UPDATE listings SET price_eur = 400000 WHERE id = '1c179650094512642'`); err != nil {
 		t.Fatal(err)
 	}
