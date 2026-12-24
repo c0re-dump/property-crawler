@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .Error}}Ads{{else}}{{.Total}} ads{{end}}</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/page.js" defer></script>
+</head>
+<body>
+{{define "options"}}{{range .}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}{{end}}
+<form id="filters" method="get" action="/">
+  {{with .Q.Get "sort"}}<input type="hidden" name="sort" value="{{.}}">{{end}}
+  <div class="head"><h2>Filters</h2><a href="/">Clear all</a></div>
+
+  {{if .Units}}<label>Search <select name="unit">{{template "options" .Units}}</select></label>{{end}}
+  <label>Posted <select name="posted">{{template "options" .Posted}}</select></label>
+
+  <fieldset class="range"><legend>Price, €</legend>
+    <input type="number" name="min_price" value="{{.Q.Get "min_price"}}" placeholder="from" aria-label="Price from">
+    <input type="number" name="max_price" value="{{.Q.Get "max_price"}}" placeholder="to" aria-label="Price to"></fieldset>
+  <fieldset class="range"><legend>Price per m², €</legend>
+    <input type="number" name="min_ppm2" value="{{.Q.Get "min_ppm2"}}" placeholder="from" aria-label="Price per m² from">
+    <input type="number" name="max_ppm2" value="{{.Q.Get "max_ppm2"}}" placeholder="to" aria-label="Price per m² to"></fieldset>
+  <fieldset class="range"><legend>Area, m²</legend>
+    <input type="number" name="min_area" value="{{.Q.Get "min_area"}}" placeholder="from" aria-label="Area from">
+    <input type="number" name="max_area" value="{{.Q.Get "max_area"}}" placeholder="to" aria-label="Area to"></fieldset>
+  <fieldset class="range"><legend>Floor (0 = ground)</legend>
+    <input type="number" name="min_floor" value="{{.Q.Get "min_floor"}}" placeholder="from" aria-label="Floor from">
+    <input type="number" name="max_floor" value="{{.Q.Get "max_floor"}}" placeholder="to" aria-label="Floor to"></fieldset>
+  <label class="check"><input type="checkbox" name="not_top_floor" value="true"{{if .NotTopFloor}} checked{{end}}> Not the top floor</label>
+  <fieldset class="range"><legend>Year built</legend>
+    <input type="number" name="min_year" value="{{.Q.Get "min_year"}}" placeholder="from" aria-label="Year from">
+    <input type="number" name="max_year" value="{{.Q.Get "max_year"}}" placeholder="to" aria-label="Year to"></fieldset>
+
+  <label>Construction <select name="construction">{{template "options" .Construction}}</select></label>
+  <label>Heating <select name="heating">{{template "options" .Heating}}</select></label>
+  <label>Seller <select name="private">{{template "options" .Seller}}</select></label>
+  <label>Status <select name="status">{{template "options" .Status}}</select></label>
+
+  {{if .BuildTypes}}<fieldset><legend>Build type (any of)</legend>
+    {{range .BuildTypes}}<label class="check"><input type="checkbox" name="build_type" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>{{end}}</fieldset>{{end}}
+  {{if .Features}}<fieldset><legend>Features (all of)</legend>
+    {{range .Features}}<label class="check"><input type="checkbox" name="features" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>{{end}}</fieldset>{{end}}
+  <noscript><button>Apply</button></noscript>
+</form>
+
+<main>
+{{if .Error}}
+  <h1>Can't run this search</h1>
+  <p class="note">{{.Error}}. <a href="/">Clear all filters</a></p>
+{{else}}
+  <h1>{{money .Total}} {{if eq .Total 1}}ad{{else}}ads{{end}}</h1>
+  {{if .HiddenUnknown}}<p class="note">{{money .HiddenUnknown}} ads haven't had their details read yet, so build type, features and seller can't match them.</p>{{end}}
+  {{if .Listings}}
+  <div class="scroll"><table>
+    <thead><tr>
+      {{range .Columns}}<th class="{{.Class}}"{{if .AriaSort}} aria-sort="{{.AriaSort}}"{{end}}><a href="{{.URL}}">{{.Label}}{{with .Arrow}} <span aria-hidden="true">{{.}}</span>{{end}}</a></th>{{end}}
+      <th>Details</th><th>Seller</th>
+    </tr></thead>
+    <tbody>
+    {{range .Listings}}<tr{{if eq .Status "removed"}} class="removed"{{end}}>
+      <td class="num price"><a class="ad" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{if .PriceEUR}}{{money .PriceEUR}}{{else}}on request{{end}}</a>
+        {{- if changed .PriceEUR .PrevPrice}} <s>{{money .PrevPrice}}</s>{{end}}</td>
+      <td class="num">{{with .PricePerM2}}{{round .}}{{end}}</td>
+      <td class="num">{{with .AreaM2}}{{area .}}{{end}}</td>
+      <td class="num">{{if .Floor}}{{.Floor}}{{if .FloorsTotal}}/{{.FloorsTotal}}{{end}}{{end}}</td>
+      <td class="num">{{with .YearBuilt}}{{.}}{{end}}</td>
+      <td class="posted">{{with .PostedAt}}<time title="{{date .}}">{{ago .}}</time>{{end}}</td>
+      <td class="details">{{if eq .Status "removed"}}<span class="tag gone">Taken down</span>{{end}}
+        {{- if is .Construction "under_construction"}}<span class="tag">Under construction</span>{{end}}
+        {{- with .BuildType}}<span class="tag">{{.}}</span>{{end}}
+        {{- if .Heating}}<span class="tag">{{if is .Heating "tec"}}ТЕЦ{{else}}Local heating{{end}}</span>{{end}}
+        {{- range .Features}}<span class="tag">{{.}}</span>{{end}}</td>
+      <td class="seller">{{if .Agency}}{{.Agency}}{{else}}Private{{end}}</td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+  <nav aria-label="Pages">
+    <span>{{money .From}}–{{money .To}} of {{money .Total}}</span>
+    {{range .Pages}}{{if not .N}}<span>…</span>{{else if .Here}}<b aria-current="page">{{.N}}</b>{{else}}<a href="{{.URL}}">{{.N}}</a>{{end}}{{end}}
+  </nav>
+  {{else if .Total}}<p class="note">There's nothing on this page. <a href="{{.First}}">Go to the first page</a></p>
+  {{else}}<p class="note">No ads match these filters. <a href="/">Clear all filters</a></p>{{end}}
+{{end}}
+</main>
+</body>
+</html>

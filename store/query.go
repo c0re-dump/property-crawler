@@ -43,19 +43,23 @@ type Listing struct {
 	Views        *int       `json:"views"`
 	Private      *bool      `json:"private_seller"`
 	EnrichedAt   *time.Time `json:"enriched_at"`
+	PostedAt     *time.Time `json:"posted_at"`      // from the ad ID
+	PrevPrice    *int       `json:"previous_price"` // price before the last change, if it ever changed
 }
 
 const listingCols = `id, unit_id, url, title, location, price_eur, price_text, area_m2::float8, price_per_m2::float8,
 	floor, floors_total, year_built, construction_status, heating, tier, trend, agency, photo_count,
 	status, first_seen_at, last_seen_at, removed_at, build_type, gas, features, published_at, edited_at,
-	views, private_seller, enriched_at`
+	views, private_seller, enriched_at, posted_at,
+	(SELECT ph.price_eur FROM price_history ph WHERE ph.listing_id = listings.id
+	 ORDER BY ph.observed_at DESC OFFSET 1 LIMIT 1) AS previous_price`
 
 func scanListing(r pgx.Row, extra ...any) (Listing, error) {
 	var l Listing
 	dest := []any{&l.ID, &l.UnitID, &l.URL, &l.Title, &l.Location, &l.PriceEUR, &l.PriceText, &l.AreaM2, &l.PricePerM2,
 		&l.Floor, &l.FloorsTotal, &l.YearBuilt, &l.Construction, &l.Heating, &l.Tier, &l.Trend, &l.Agency, &l.PhotoCount,
 		&l.Status, &l.FirstSeenAt, &l.LastSeenAt, &l.RemovedAt, &l.BuildType, &l.Gas, &l.Features, &l.PublishedAt, &l.EditedAt,
-		&l.Views, &l.Private, &l.EnrichedAt}
+		&l.Views, &l.Private, &l.EnrichedAt, &l.PostedAt, &l.PrevPrice}
 	err := r.Scan(append(dest, extra...)...)
 	return l, err
 }
@@ -82,6 +86,7 @@ type ListingFilter struct {
 	Private      *bool
 	Tiers        []string
 	SeenSince    *time.Time // first seen at or after
+	PostedSince  *time.Time // posted on imot.bg at or after
 	Sort         string     // see SortOptions
 	Limit        int
 	Offset       int
@@ -101,6 +106,8 @@ var SortOptions = map[string]string{
 	"-year":       "year_built DESC NULLS LAST",
 	"first_seen":  "first_seen_at ASC",
 	"-first_seen": "first_seen_at DESC",
+	"posted":      "posted_at ASC NULLS LAST",
+	"-posted":     "posted_at DESC NULLS LAST",
 	"published":   "published_at ASC NULLS LAST",
 	"-published":  "published_at DESC NULLS LAST",
 }
@@ -180,6 +187,9 @@ func (s *Store) SearchListings(ctx context.Context, f ListingFilter) ([]Listing,
 	if f.SeenSince != nil {
 		add("first_seen_at >= ?", *f.SeenSince)
 	}
+	if f.PostedSince != nil {
+		add("posted_at >= ?", *f.PostedSince)
+	}
 
 	order, ok := SortOptions[f.Sort]
 	if f.Sort == "" {
@@ -209,6 +219,27 @@ func (s *Store) SearchListings(ctx context.Context, f ListingFilter) ([]Listing,
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Listing, error) { return scanListing(r) })
 	return list, total, err
+}
+
+// FilterOptions is what a search form can offer, based on the active ads.
+type FilterOptions struct {
+	BuildTypes []string // most common first
+	Features   []string // most common first
+	NoDetails  int      // ads whose own page hasn't been read yet, so the two above are unknown
+}
+
+func (s *Store) FilterOptions(ctx context.Context) (FilterOptions, error) {
+	var o FilterOptions
+	err := s.pool.QueryRow(ctx, `
+		SELECT
+			ARRAY(SELECT build_type FROM listings WHERE status = 'active' AND build_type IS NOT NULL
+			      GROUP BY 1 ORDER BY count(*) DESC, 1),
+			ARRAY(SELECT f FROM listings, unnest(features) f WHERE status = 'active'
+			      GROUP BY 1 ORDER BY count(*) DESC, 1),
+			-- an ad waiting to be re-read after a price change still has its old details
+			(SELECT count(*) FROM listings WHERE status = 'active' AND enriched_at IS NULL AND details IS NULL)`).
+		Scan(&o.BuildTypes, &o.Features, &o.NoDetails)
+	return o, err
 }
 
 type PricePoint struct {

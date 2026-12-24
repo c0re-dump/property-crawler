@@ -2,7 +2,7 @@
 
 Tracks imot.bg listings for a few chosen searches ("units") and keeps their
 history in PostgreSQL: new ads, price changes, ads taken down and ads that come
-back. A small JSON API searches and sorts the stored ads.
+back. A web page (and a small JSON API) searches and sorts the stored ads.
 
 imot.bg has no API or RSS feed, so this reads the same HTML pages a browser does,
 slowly (one request every 1.5 s by default).
@@ -45,7 +45,8 @@ tracker/       cards vs database → new ads, price changes, removed, reappeared
 enricher/      fills in details from ad pages
 scheduler/     decides what's due and runs it
 store/         all SQL (PostgreSQL via pgx)
-api/           read-only JSON API
+api/           read-only JSON API, and the search parameters it shares with web/
+web/           the page for browsing ads (server-rendered HTML)
 catalog/       valid search paths from imot.bg's sitemaps
 migrations/    SQL schema (goose), embedded in the binary
 ```
@@ -63,12 +64,23 @@ cp config.example.toml config.toml      # then edit the units
 go run . catalog                        # download the catalog and check your units exist
 go run . sweep -kind full               # one full sweep of every unit, then exit
 go run . enrich -n 20                   # fetch details for 20 ads, then exit
-go run . run                            # the real thing: schedule + API on :8080
+go run . run                            # the real thing: schedule + web page and API on :8080
 ```
 
 Add `-v` to log every request. imot.bg blocks datacenter IPs (Cloudflare);
 from a home connection it works. `imot.proxy` in the config sends all requests
 through an HTTP proxy, e.g. at home over a tunnel.
+
+## Web page
+
+Open <http://localhost:8080/>: a table of ads with filters beside it. Click a
+column to sort, click a row to open the ad on imot.bg. The address holds the
+whole search, so it can be bookmarked; it takes the same parameters as
+`/listings` below, plus `page`.
+
+"Posted" is when the ad was first posted on imot.bg, read from its ID. An ad
+that is taken down and posted again gets a new ID, so it looks new. Build type,
+features and seller are only known once the ad's own page has been read.
 
 ## API
 
@@ -85,7 +97,7 @@ GET /healthz
 `min_area` `max_area` · `min_floor` `max_floor` · `not_top_floor=true` · `min_year` `max_year` ·
 `construction=built|under_construction` · `heating=tec|local` · `build_type=Тухла,Панел` (any) ·
 `features=Асансьор,С паркинг` (all) · `private=true|false` · `tier=TOP,VIP,regular` ·
-`since=2026-12-01` (first seen) · `sort=price|-price|ppm2|-ppm2|area|-area|floor|-floor|year|-year|first_seen|-first_seen|published|-published` ·
+`since=2026-12-01` (first seen) · `posted=7d` (posted in the last 7 days) · `sort=price|-price|ppm2|-ppm2|area|-area|floor|-floor|year|-year|first_seen|-first_seen|posted|-posted|published|-published` ·
 `limit` (≤500) · `offset`
 
 ```sh

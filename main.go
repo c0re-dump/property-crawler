@@ -1,9 +1,9 @@
 // Command property-crawler tracks imot.bg listings for configured units and
-// serves them over a small JSON API.
+// serves them as a web page and a small JSON API.
 //
 //	property-crawler [-config config.toml] [-v] <command>
 //
-//	run                      migrate, then sweep on schedule and serve the API (default)
+//	run                      migrate, then sweep on schedule and serve the web page and API (default)
 //	migrate                  create/upgrade the database schema
 //	sweep [-unit ID] [-kind quick|full]
 //	                         run one sweep now for one unit (or all) and exit
@@ -33,6 +33,7 @@ import (
 	"github.com/c0re-dump/property-crawler/scheduler"
 	"github.com/c0re-dump/property-crawler/store"
 	"github.com/c0re-dump/property-crawler/tracker"
+	"github.com/c0re-dump/property-crawler/web"
 )
 
 func main() {
@@ -71,6 +72,7 @@ type app struct {
 	units     []store.Unit
 	scheduler *scheduler.Scheduler
 	enricher  *enricher.Enricher
+	location  *time.Location
 	log       *slog.Logger
 }
 
@@ -161,7 +163,7 @@ func setup(ctx context.Context, configPath string, log *slog.Logger) (*app, erro
 		EnrichBatch: batch,
 	}, st, crawler.New(client, log), tracker.New(st), enr, client, log)
 
-	return &app{cfg: cfg, store: st, client: client, units: units, scheduler: sched, enricher: enr, log: log}, nil
+	return &app{cfg: cfg, store: st, client: client, units: units, scheduler: sched, enricher: enr, location: loc, log: log}, nil
 }
 
 func (a *app) run(ctx context.Context) error {
@@ -176,9 +178,9 @@ func (a *app) run(ctx context.Context) error {
 		}
 	}
 
-	srv := &http.Server{Addr: a.cfg.Listen, Handler: api.New(a.store, a.log).Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: a.cfg.Listen, Handler: handler(a.store, a.location, a.log), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
-		a.log.Info("API listening", "addr", a.cfg.Listen)
+		a.log.Info("web page and API listening", "addr", a.cfg.Listen)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			a.log.Error("API server stopped", "err", err)
 		}
@@ -191,6 +193,14 @@ func (a *app) run(ctx context.Context) error {
 	defer cancel()
 	srv.Shutdown(shutdownCtx)
 	return err
+}
+
+// handler serves the web page at / and the JSON API next to it.
+func handler(st *store.Store, loc *time.Location, log *slog.Logger) http.Handler {
+	mux := http.NewServeMux()
+	web.New(st, loc, log).Register(mux)
+	mux.Handle("/", api.New(st, log).Handler())
+	return mux
 }
 
 // checkUnits fails if a configured unit isn't a valid imot.bg search.

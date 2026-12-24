@@ -14,10 +14,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/c0re-dump/property-crawler/api"
 	"github.com/c0re-dump/property-crawler/store"
 )
 
@@ -67,7 +67,7 @@ type = "tristaen"
 		t.Fatal(err)
 	}
 	defer st.Close()
-	srv := httptest.NewServer(api.New(st, log).Handler())
+	srv := httptest.NewServer(handler(st, time.UTC, log))
 	defer srv.Close()
 
 	var units []store.UnitOverview
@@ -110,6 +110,67 @@ type = "tristaen"
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("bad sort: status %d", resp.StatusCode)
 	}
+
+	// posted_at comes from the ad ID: 1c 1796500945 12642
+	if want := time.Unix(1796500945, 0); one.PostedAt == nil || !one.PostedAt.Equal(want) {
+		t.Errorf("posted_at = %v, want %v", one.PostedAt, want)
+	}
+
+	// ---- the web page
+	if n := rowsOn(t, srv.URL+"/", 200); n != 21 {
+		t.Errorf("page shows %d ads, want 21", n)
+	}
+	// same parameters, same ads as the API, whether lists are repeated or comma-separated
+	for _, q := range []string{
+		"max_price=300000&sort=price", "build_type=Тухла&build_type=Панел&features=Асансьор", "build_type=Панел",
+		"min_area=100&not_top_floor=true", "posted=1d", "posted=36500d", "status=removed", "private=true",
+	} {
+		getJSON(t, srv.URL+"/listings?"+q, &res)
+		if n := rowsOn(t, srv.URL+"/?"+q, 200); n != res.Total {
+			t.Errorf("%s: page shows %d ads, API finds %d", q, n, res.Total)
+		}
+	}
+	rowsOn(t, srv.URL+"/?page=99", 200)
+	rowsOn(t, srv.URL+"/?posted=soon", 400)
+	rowsOn(t, srv.URL+"/?sort=nonsense", 400)
+
+	// a price change shows the old price crossed out
+	pool, err = pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, `UPDATE listings SET price_eur = 400000 WHERE id = '1c179650094512642'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE price_history SET price_eur = 430000 WHERE listing_id = '1c179650094512642'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO price_history (listing_id, observed_at, price_eur) VALUES ('1c179650094512642', now() + interval '1 hour', 400000)`); err != nil {
+		t.Fatal(err)
+	}
+	if body := getPage(t, srv.URL+"/", 200); strings.Count(body, "<s>") != 1 || !strings.Contains(body, "<s>430\u00a0000</s>") {
+		t.Error("old price not shown exactly once")
+	}
+}
+
+func getPage(t *testing.T, url string, status int) string {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != status {
+		t.Fatalf("GET %s: %d, want %d", url, resp.StatusCode, status)
+	}
+	return string(b)
+}
+
+func rowsOn(t *testing.T, url string, status int) int {
+	t.Helper()
+	return strings.Count(getPage(t, url, status), `class="ad"`)
 }
 
 // fakeImot serves the fixtures: page 1 of the search, an empty page 2, the
