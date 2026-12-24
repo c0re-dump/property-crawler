@@ -44,10 +44,11 @@ type Listing struct {
 	Views          *int       `json:"views"`
 	Private        *bool      `json:"private_seller"`
 	EnrichedAt     *time.Time `json:"enriched_at"`
-	PostedAt       *time.Time `json:"posted_at"`        // from the ad ID
-	PrevPrice      *int       `json:"previous_price"`   // price before the last change, if known
-	FirstPrice     *int       `json:"first_price"`      // earliest price we know of
-	PriceMove      *string    `json:"price_move"`       // last change: "UP" or "DOWN"
+	PostedAt       *time.Time `json:"posted_at"`      // from the ad ID
+	PrevPrice      *int       `json:"previous_price"` // price before the last change, if known
+	FirstPrice     *int       `json:"first_price"`    // earliest price we know of
+	PriceMove      *string    `json:"price_move"`     // last change: "UP" or "DOWN"
+	FavouritedAt   *time.Time `json:"favourited_at"`
 	PriceChangedAt *time.Time `json:"price_changed_at"` // when it last changed, if known
 	Match          *Match     `json:"match,omitempty"`  // where the description contains the searched text
 }
@@ -61,7 +62,7 @@ const listingCols = `id, unit_id, url, title, location, street, price_eur, price
 	floor, floors_total, year_built, construction_status, heating, tier, trend, agency, photo_count,
 	status, first_seen_at, last_seen_at, removed_at, build_type, gas, features, published_at, edited_at,
 	views, private_seller, enriched_at, posted_at,
-	previous_price, first_price, price_changed_at, 
+	favourited_at, previous_price, first_price, price_changed_at, 
 	` + priceMove
 
 // listingFrom adds to every ad its last different price, its first one, and when
@@ -81,7 +82,7 @@ func scanListing(r pgx.Row, extra ...any) (Listing, error) {
 	dest := []any{&l.ID, &l.UnitID, &l.URL, &l.Title, &l.Location, &l.Street, &l.PriceEUR, &l.PriceText, &l.AreaM2, &l.PricePerM2,
 		&l.Floor, &l.FloorsTotal, &l.YearBuilt, &l.Construction, &l.Heating, &l.Tier, &l.Trend, &l.Agency, &l.PhotoCount,
 		&l.Status, &l.FirstSeenAt, &l.LastSeenAt, &l.RemovedAt, &l.BuildType, &l.Gas, &l.Features, &l.PublishedAt, &l.EditedAt,
-		&l.Views, &l.Private, &l.EnrichedAt, &l.PostedAt, &l.PrevPrice, &l.FirstPrice, &l.PriceChangedAt, &l.PriceMove}
+		&l.Views, &l.Private, &l.EnrichedAt, &l.PostedAt, &l.FavouritedAt, &l.PrevPrice, &l.FirstPrice, &l.PriceChangedAt, &l.PriceMove}
 	err := r.Scan(append(dest, extra...)...)
 	return l, err
 }
@@ -98,6 +99,7 @@ type ListingFilter struct {
 	MaxArea           *float64
 	MinFloor          *int
 	MaxFloor          *int
+	Favourites        bool // only favourites
 	NotTopFloor       bool
 	MinYear           *int
 	MaxYear           *int
@@ -185,6 +187,9 @@ func (s *Store) SearchListings(ctx context.Context, f ListingFilter) ([]Listing,
 	}
 	if f.MaxFloor != nil {
 		add("floor <= ?", *f.MaxFloor)
+	}
+	if f.Favourites {
+		where = append(where, "favourited_at IS NOT NULL")
 	}
 	if f.NotTopFloor {
 		where = append(where, "floor < floors_total")
@@ -307,6 +312,13 @@ func (s *Store) FilterOptions(ctx context.Context) (FilterOptions, error) {
 	}
 	o.Streets, err = pgx.CollectRows(rows, pgx.RowToStructByPos[StreetCount])
 	return o, err
+}
+
+// SetFavourite marks or unmarks an ad. It reports whether the ad exists.
+func (s *Store) SetFavourite(ctx context.Context, id string, on bool) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE listings SET favourited_at = CASE WHEN $2 THEN coalesce(favourited_at, now()) END WHERE id = $1`, id, on)
+	return tag.RowsAffected() > 0, err
 }
 
 type PricePoint struct {

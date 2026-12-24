@@ -13,6 +13,7 @@
   {{with .Q.Get "sort"}}<input type="hidden" name="sort" value="{{.}}">{{end}}
   <div class="head"><h2>Filters</h2><a href="/">Clear all</a></div>
 
+  <label class="check"><input type="checkbox" name="favourites" value="true"{{if .Favourites}} checked{{end}}> ★ Favourites only</label>
   <label>Street or description contains <input type="text" name="q" value="{{.Q.Get "q"}}" placeholder="e.g. Витоша"></label>
   {{if .Units}}<label>Search <select name="unit">{{template "options" .Units}}</select></label>{{end}}
   <label>Posted <select name="posted">{{template "options" .Posted}}</select></label>
@@ -60,11 +61,14 @@
   {{if .Listings}}
   <div class="scroll"><table>
     <thead><tr>
+      <th><span class="hidden">Favourite</span></th>
       {{range .Columns}}<th class="{{.Class}}"{{if .AriaSort}} aria-sort="{{.AriaSort}}"{{end}}><a href="{{.URL}}">{{.Label}}{{with .Arrow}} <span aria-hidden="true">{{.}}</span>{{end}}</a></th>{{end}}
       <th>Details</th><th>Street</th>
     </tr></thead>
     <tbody>
     {{range .Listings}}<tr{{if eq .Status "removed"}} class="removed"{{end}}>
+      <td class="fav"><form method="post" action="/favourites/{{.ID}}">
+        <button name="on" value="{{if .FavouritedAt}}false{{else}}true{{end}}" aria-pressed="{{if .FavouritedAt}}true{{else}}false{{end}}" aria-label="Favourite" title="Favourite">★</button></form></td>
       <td class="num price"><a class="ad" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{if .PriceEUR}}{{money .PriceEUR}}{{else}}on request{{end}}</a>
         {{- if changed .PriceEUR .PrevPrice}} <s>{{money .PrevPrice}}</s>{{end}}</td>
       <td class="num change">{{$url := .URL}}{{with .Change}}<a href="{{$url}}" target="_blank" rel="noopener noreferrer" title="{{.History}}"><b class="{{if .Down}}down{{else}}up{{end}}">{{if .Down}}▼{{else}}▲{{end}}{{with .Amount}} {{.}}{{end}}</b>{{with .Percent}} ({{.}}){{end}}
@@ -89,7 +93,7 @@
     {{range .Pages}}{{if not .N}}<span>…</span>{{else if .Here}}<b aria-current="page">{{.N}}</b>{{else}}<a href="{{.URL}}">{{.N}}</a>{{end}}{{end}}
   </nav>
   {{else if .Total}}<p class="note">There's nothing on this page. <a href="{{.First}}">Go to the first page</a></p>
-  {{else}}<p class="note">No ads match these filters. <a href="/">Clear all filters</a></p>{{end}}
+  {{else}}<p class="note">{{if .Favourites}}No favourites match. Click an ad's star to add it.{{else}}No ads match these filters.{{end}} <a href="/">Clear all filters</a></p>{{end}}
 {{end}}
 </main>
 </body>

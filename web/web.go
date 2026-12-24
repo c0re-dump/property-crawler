@@ -56,6 +56,8 @@ func New(s *store.Store, loc *time.Location, log *slog.Logger) *Web {
 func (w *Web) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", w.browse)
 	mux.Handle("GET /static/", http.FileServerFS(files))
+	// refuse form posts that another website makes your browser send
+	mux.Handle("POST /favourites/{id}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(w.favourite)))
 }
 
 // view is everything page.html shows.
@@ -75,6 +77,7 @@ type view struct {
 	Status        []option
 	BuildTypes    []option
 	Features      []option
+	Favourites    bool
 	NotTopFloor   bool
 	Sort          string
 	HiddenUnknown int // ads left out only because their details aren't known yet
@@ -131,6 +134,25 @@ func (w *Web) browse(rw http.ResponseWriter, r *http.Request) {
 	buf.WriteTo(rw)
 }
 
+// favourite handles the star: on=true marks the ad, anything else unmarks it.
+// page.js sends it in the background; without JavaScript it reloads the search.
+func (w *Web) favourite(rw http.ResponseWriter, r *http.Request) {
+	found, err := w.store.SetFavourite(r.Context(), r.PathValue("id"), r.PostFormValue("on") == "true")
+	switch {
+	case err != nil:
+		w.log.Error("web page error", "err", err)
+		http.Error(rw, "Something went wrong, see the crawler's log.", http.StatusInternalServerError)
+	case !found:
+		http.Error(rw, "There is no such ad.", http.StatusNotFound)
+	default:
+		back := "/"
+		if ref, err := url.Parse(r.Referer()); err == nil && ref.RawQuery != "" {
+			back += "?" + ref.RawQuery
+		}
+		http.Redirect(rw, r, back, http.StatusSeeOther)
+	}
+}
+
 func (w *Web) build(ctx context.Context, q url.Values) (*view, error) {
 	f, badParam := api.ParseFilter(q)
 
@@ -169,6 +191,9 @@ func (w *Web) build(ctx context.Context, q url.Values) (*view, error) {
 	v.Construction = choices(q.Get("construction"), "", "Any", "built", "Built", "under_construction", "Under construction")
 	v.Heating = choices(q.Get("heating"), "", "Any", "tec", "ТЕЦ (district)", "local", "Local")
 	v.Status = choices(q.Get("status"), "", "Listed now", "removed", "Taken down", "all", "Both")
+	if v.Favourites = f.Favourites; v.Favourites {
+		v.Status = choices(q.Get("status"), "", "Both", "active", "Listed now", "removed", "Taken down")
+	}
 	v.BuildTypes = checks(opts.BuildTypes, f.BuildTypes)
 	v.Features = checks(opts.Features, f.Features)
 

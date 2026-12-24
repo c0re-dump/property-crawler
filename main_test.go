@@ -151,6 +151,45 @@ type = "tristaen"
 	}
 	defer pool.Close()
 
+	// favourites: marked from the page, kept when the ad is taken down
+	const fav = "1c179650094512642"
+	star := func(id, on string, header http.Header, want int) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", srv.URL+"/favourites/"+id, strings.NewReader("on="+on))
+		req.Header = header.Clone()
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Referer", "http://x//evil.example?sort=price")
+		resp, err := http.DefaultTransport.RoundTrip(req) // doesn't follow redirects
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want || (want == 303 && resp.Header.Get("Location") != "/?sort=price") {
+			t.Errorf("star %s: status %d, location %q", id, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	star(fav, "true", http.Header{"Sec-Fetch-Site": {"cross-site"}}, 403)
+	if n := rowsOn(t, srv.URL+"/?favourites=true", 200); n != 0 {
+		t.Error("another website could set a favourite")
+	}
+	star(fav, "true", http.Header{"Sec-Fetch-Site": {"same-origin"}}, 303)
+	star("nope", "true", http.Header{}, 404)
+	if _, err := pool.Exec(ctx, `UPDATE listings SET status = 'removed' WHERE id = $1`, fav); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string]int{"favourites=true": 1, "favourites=true&status=active": 0, "favourites=true&status=removed": 1, "": 20} {
+		if n := rowsOn(t, srv.URL+"/?"+q, 200); n != want {
+			t.Errorf("%q: %d ads, want %d", q, n, want)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE listings SET status = 'active' WHERE id = $1`, fav); err != nil {
+		t.Fatal(err)
+	}
+	star(fav, "false", http.Header{}, 303)
+	if n := rowsOn(t, srv.URL+"/?favourites=true", 200); n != 0 {
+		t.Errorf("still %d favourites", n)
+	}
+
 	// ads imot.bg marks as moved have their past prices, the others only what we saw
 	getJSON(t, srv.URL+"/listings?status=all", &res)
 	moved := 0

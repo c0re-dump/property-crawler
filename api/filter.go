@@ -23,6 +23,7 @@ import (
 //	sort=price|-price|ppm2|-ppm2|area|-area|floor|-floor|year|-year|first_seen|-first_seen|change|-change|posted|-posted|published|-published
 //	street=бул. Витоша,ул. Алабин (any of)  q=words that must all be in the street or description
 //	price_move=down|up (direction of the last price change)  price_changed=7d (it was in the last 7 days)
+//	favourites=true (including taken-down ones, unless status is given)
 //	lists can also be repeated: build_type=Тухла&build_type=Панел
 //	limit (default 50, max 500), offset
 func ParseFilter(v url.Values) (store.ListingFilter, error) {
@@ -38,6 +39,7 @@ func ParseFilter(v url.Values) (store.ListingFilter, error) {
 		MaxArea:           q.float("max_area"),
 		MinFloor:          q.int("min_floor"),
 		MaxFloor:          q.int("max_floor"),
+		Favourites:        q.str("favourites") == "true",
 		NotTopFloor:       q.str("not_top_floor") == "true",
 		MinYear:           q.int("min_year"),
 		MaxYear:           q.int("max_year"),
@@ -66,6 +68,9 @@ func ParseFilter(v url.Values) (store.ListingFilter, error) {
 	}
 	if _, ok := store.SortOptions[f.Sort]; f.Sort != "" && !ok {
 		return f, fmt.Errorf("unknown sort %q", f.Sort)
+	}
+	if f.Favourites && f.Status == "" {
+		f.Status = "all" // a favourite shouldn't vanish from the list when it's taken down
 	}
 	switch f.PriceMove {
 	case "", "down", "up":
